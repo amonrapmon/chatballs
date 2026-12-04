@@ -1,0 +1,162 @@
+openapi: 3.1.0
+info:
+  title: Experimental Chatballs delegated Operator API
+  version: 1.0.0-draft
+  description: Operator App only; disabled by default. Existing operator response shapes and policy are unchanged.
+paths:
+  /api/v1/operator-oauth/{organization}/authorize/:
+    parameters: [{ $ref: '#/components/parameters/Organization' }]
+    get:
+      operationId: operatorConsent
+      description: Native browser session only. Authorization opens a consent form, not a credential response.
+      parameters:
+        - { name: response_type, in: query, required: true, schema: { const: code } }
+        - { name: client_id, in: query, required: true, schema: { type: string, format: uuid } }
+        - { name: redirect_uri, in: query, required: true, schema: { type: string, format: uri } }
+        - { name: scope, in: query, required: true, schema: { type: string } }
+        - { name: state, in: query, required: true, schema: { type: string, pattern: '^[A-Za-z0-9._~-]{32,128}$' } }
+        - { name: code_challenge, in: query, required: true, schema: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' } }
+        - { name: code_challenge_method, in: query, required: true, schema: { const: S256 } }
+      responses:
+        '200': { description: Consent HTML (no-store), content: { text/html: { schema: { type: string } } } }
+        '400': { description: 'Invalid authorization input, no automatic redirect' }
+        '401': { description: Native login or fresh TOTP-backed login required }
+        '403': { description: Current membership or scopes do not permit authorization }
+        '404': { description: Unavailable }
+    post:
+      operationId: submitOperatorConsent
+      description: Submit the displayed form with its Django CSRF token and one-time session-bound consent.
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [consent, csrfmiddlewaretoken, decision]
+              properties:
+                consent: { type: string }
+                csrfmiddlewaretoken: { type: string }
+                decision: { enum: [allow, deny] }
+      responses:
+        '200': { description: 'Explicit return link with code and state, or access_denied and state' }
+        '400': { description: 'Expired, replayed or invalid form' }
+        '401': { description: Authentication required }
+        '403': { description: Authorization or CSRF denied }
+  /api/v1/operator-oauth/{organization}/token/:
+    parameters: [{ $ref: '#/components/parameters/Organization' }]
+    post:
+      operationId: operatorTokenExchange
+      description: Confidential server-to-server only. No cookies, Origin, refresh, scope override or URL credentials.
+      security: [{ clientBasic: [] }]
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [grant_type, code, redirect_uri, code_verifier]
+              properties:
+                grant_type: { const: authorization_code }
+                code: { type: string }
+                redirect_uri: { type: string, format: uri }
+                code_verifier: { type: string, pattern: '^[A-Za-z0-9._~-]{43,128}$' }
+      responses:
+        '200':
+          description: A short-lived token (no-store)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [access_token, expires_in, token_type, scope]
+                properties:
+                  access_token: { type: string }
+                  expires_in: { const: 300 }
+                  token_type: { enum: [Bearer] }
+                  scope: { type: string }
+        '400': { description: Invalid request or grant }
+        '401': { description: Invalid client }
+        '429': { description: Peer rate limit }
+        '404': { description: Unavailable }
+  /api/v1/operator-oauth/{organization}/connections/:
+    parameters: [{ $ref: '#/components/parameters/Organization' }]
+    get:
+      operationId: activeOperatorConnections
+      description: List the logged-in operator's own active application connections.
+      responses:
+        '200': { description: Connections HTML }
+        '404': { description: Unavailable or no native session }
+    post:
+      operationId: revokeOperatorConnection
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [application, csrfmiddlewaretoken]
+              properties:
+                application: { type: string, format: uuid }
+                csrfmiddlewaretoken: { type: string }
+      responses:
+        '303': { description: Redirect to the connections page }
+        '403': { description: CSRF denied }
+  /api/v1/organizations/{organization}/conversations/:
+    parameters: [{ $ref: '#/components/parameters/Organization' }]
+    get:
+      operationId: delegatedInbox
+      security: [{ operatorBearer: [] }]
+      description: Requires conversations:read and existing view capability. Existing filters and paging apply.
+      responses:
+        '200': { description: Existing conversation window }
+        '404': { description: Unavailable or grant not valid in this organization }
+  /api/v1/organizations/{organization}/conversations/{conversation}/messages/:
+    parameters:
+      - { $ref: '#/components/parameters/Organization' }
+      - { name: conversation, in: path, required: true, schema: { type: integer, minimum: 1 } }
+    get:
+      operationId: delegatedHistory
+      security: [{ operatorBearer: [] }]
+      description: Requires conversations:read. Only visible history in the granted organization.
+      responses:
+        '200': { description: Existing message window }
+        '404': { description: Not found or grant cannot access the conversation }
+    post:
+      operationId: delegatedSend
+      security: [{ operatorBearer: [] }]
+      description: Requires messages:send and native operator reply permissions.
+      parameters:
+        - { name: Idempotency-Key, in: header, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [text]
+              properties:
+                text: { type: string }
+                replyTo: { type: integer, minimum: 1 }
+      responses:
+        '201': { description: Existing message receipt with actual operator author; not a delivery guarantee }
+        '400': { description: Invalid operation }
+        '404': { description: Not found or grant cannot access the conversation }
+        '409': { description: Existing reply or transport conflict }
+x-operator-websocket:
+  url: /ws/organizations/{organization}/conversations/
+  scheme: wss
+  auth: Short-lived bearer in Authorization header, no cookies, query string or browser Origin
+  requiredScopes: [conversations:read, conversations:realtime]
+  events: [watching, inbox.changed, conversation.changed]
+  revokedCloseCode: 4403
+components:
+  parameters:
+    Organization:
+      name: organization
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+  securitySchemes:
+    clientBasic: { type: http, scheme: basic }
+    operatorBearer: { type: http, scheme: bearer }

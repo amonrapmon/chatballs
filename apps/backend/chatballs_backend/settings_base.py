@@ -460,4 +460,5 @@ LOGGING = {
         }
     },
     "root": {"handlers": ["console"], "level": "INFO"},
+    "loggers": {"oauthlib": {"handlers": [], "propagate": False, "level": "CRITICAL"}},
 }

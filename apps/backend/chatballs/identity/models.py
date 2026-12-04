@@ -274,3 +274,7 @@ from chatballs.identity.supervision_models import (  # noqa: E402, F401
 from chatballs.identity.work_status_models import (  # noqa: E402, F401
     WorkStatusOperation,
 )
+from chatballs.identity.operator_oauth.models import (  # noqa: E402, F401
+    OperatorOAuthClient,
+    OperatorOAuthGrant,
+)

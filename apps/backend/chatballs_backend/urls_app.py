@@ -34,6 +34,7 @@ urlpatterns = [
         name="openapi-schema",
     ),
     path("api/v1/auth/", include("chatballs.identity.auth_urls")),
+    path("api/v1/operator-oauth/", include("chatballs.identity.operator_oauth.urls")),
     path("api/v1/setup/", include("chatballs.identity.setup_urls")),
     path("api/v1/instance/", include("chatballs.identity.instance_urls")),
     # Создание организации из интерфейса: адрес без uuid, контекст открывает

@@ -2,6 +2,7 @@ from channels.auth import AuthMiddlewareStack
 from django.urls import path
 
 from chatballs.conversations.consumers import ConversationEventsConsumer
+from chatballs.conversations.delegated_events import operator_websocket
 from chatballs.http.ws_middleware import websocket_boundary
 
 # Оповещения о диалогах аутентифицируются сессией того же SPA — отдельного
@@ -14,6 +15,6 @@ from chatballs.http.ws_middleware import websocket_boundary
 websocket_urlpatterns = [
     path(
         "ws/organizations/<uuid:organization_public_id>/conversations/",
-        websocket_boundary(AuthMiddlewareStack(ConversationEventsConsumer.as_asgi())),
+        websocket_boundary(operator_websocket(AuthMiddlewareStack(ConversationEventsConsumer.as_asgi()))),
     ),
 ]
