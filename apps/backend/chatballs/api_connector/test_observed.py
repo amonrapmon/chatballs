@@ -386,6 +386,7 @@ class APIConnectorObservedOutgoingTests(ObservedOutgoingFixture, TestCase):
         self.assertEqual(conversation.domain_events.filter(event_type="PUBLIC_REPLY").count(), 1)
         reply = conversation.messages.get(connector_origin="EXTERNAL_OBSERVED")
         self.assertEqual(reply.external_reply_to_id, old_turn.external_id)
+        self.assertIsNone(reply.reply_to_id)
 
         new_turn = conversation.messages.create(author_type=MessageAuthor.CONTACT, ai_turn_state=AiTurnState.RUNNING)
         self.assertEqual(self.send(event).status_code, 202)

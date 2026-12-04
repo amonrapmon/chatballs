@@ -110,7 +110,8 @@ export function ClientContext({
           <>
             <div className="ctx-contact-name">
               <strong>{dialog.name}</strong>
-              {canEdit && <button className="ctx-edit-contact" type="button" title={t("sales.edit_contact")} aria-label={t("sales.edit_contact")} onClick={() => setEditing(true)}><Icon name="edit" size={14} /></button>}
+              {canEdit && <button className="ctx-edit-contact" type="button" data-tip={t("sales.edit_contact")}
+                onClick={() => setEditing(true)}><Icon name="userRoundPen" size={13} />{t("common.edit")}</button>}
             </div>
             {dialog.channel === "WEB" && detail && <VisitorStateChip key={detail.id} conversationId={detail.id} paused={!detail.access?.actions.includes("conversations.view")} />}
             <p className={`ctx-contact-description ${contact?.description ? "" : "is-empty"}`}>{contact?.description || t("sales.no_description")}</p>
@@ -143,14 +144,13 @@ export function ClientContext({
       </div>
 
       <SiteDataSection fields={detail?.siteFields} />
-      <ContactEntityLinks />
-
       {detail && applyConversation && (
         <DialogControls detail={detail} groups={groups} applyConversation={applyConversation} viewerId={viewerId} assignmentTimeoutMinutes={assignmentTimeoutMinutes}
-          afterDialog={detail.lifecycle === "CLOSED" ? <ConversationRating key={detail.id} conversationId={detail.id} /> : undefined} />
+          afterDialog={<>
+            <ContactEntityLinks key={detail.id} />
+            {detail.lifecycle === "CLOSED" && <ConversationRating key={detail.id} conversationId={detail.id} />}
+          </>} />
       )}
     </div>
   );
 }
-
-// Правка карточки контакта (карандаш у имени): имя, описание, телефон, компания, город.

@@ -6,6 +6,7 @@ import { AudioCallView, type AudioCallMode, buildAudioStatus, isTerminalCallStat
 import { Modal } from "antd";
 import { useEffect, useState } from "react";
 
+import { useCallElapsed } from "./useCallElapsed";
 import { providerMeta } from "../../shared/providers";
 import { endCallByAccess, type ApiCall, type CallAccess } from "./model";
 import type { ConversationListItem } from "./types";
@@ -18,10 +19,12 @@ type Props = {
   call: ApiCall | null;
   requestedKind?: ApiCall["kind"] | null;
   access: CallAccess | null;
+  resume?: boolean;
   errorText: string;
   onCallChange: (call: ApiCall) => void;
   onCancel: () => void;
   onRetry: () => void;
+  onAnswer?: () => Promise<boolean>;
   onClose: () => void;
 };
 
@@ -39,14 +42,14 @@ export function AudioCallOverlay(props: Props) {
       if (call) props.onCallChange({ ...call, status: state.status as ApiCall["status"], endedBy: state.endedBy ?? null, durationSeconds: state.durationSeconds ?? null });
     },
   });
-  const elapsed = useElapsed(call?.connectedAt ?? null, call?.status === "ACTIVE");
+  const elapsed = useCallElapsed(call?.connectedAt ?? null, call?.status === "ACTIVE");
   const mode = resolveAudioMode(call, props.errorText, rtc.connectionPhase, rtc.mediaIssue);
   useLoopingAudio("/audio/ringtone.mp3", props.open && (mode === "incoming" || mode === "ringing"), 0.5);
 
   useEffect(() => {
     if (!props.open || !props.access || !call || rtc.connectionPhase !== "idle") return;
-    if (call.status === "ACCEPTED" || call.status === "CONNECTING") void rtc.start();
-  }, [props.open, props.access, call?.status, rtc.connectionPhase, rtc.start]);
+    if (call.status === "ACCEPTED" || call.status === "CONNECTING" || (props.resume && call.status === "ACTIVE")) void rtc.start();
+  }, [props.open, props.access, props.resume, call?.status, rtc.connectionPhase, rtc.start]);
 
   // Микрофон держим только пока оверлей открыт и звонок не завершён: терминал
   // приходит и поллингом состояния, а не только по RTC-сокету (VideoCallOverlay).
@@ -62,7 +65,12 @@ export function AudioCallOverlay(props: Props) {
     ? { ...builtStatus, caption: props.errorText }
     : builtStatus;
 
-  const onAccept = () => { void rtc.start(); };
+  async function onAccept() {
+    if (call?.initiatorSide === "CUSTOMER") {
+      if (!(await props.onAnswer?.())) return;
+    }
+    await rtc.start();
+  }
   // «Завершить» обязано сработать всегда. Токен доступа есть не в каждом
   // состоянии (карточку звонка могли открыть из списка), а сам запрос может
   // упасть — тогда звонок заканчивается вторым путём, по сессии оператора.
@@ -76,7 +84,7 @@ export function AudioCallOverlay(props: Props) {
     }
     const token = props.access?.accessToken;
     try {
-      if (token) props.onCallChange(await endCallByAccess(token));
+      if (token) props.onCallChange({ ...call, ...await endCallByAccess(token) });
       else props.onCancel();
     } catch {
       props.onCancel();
@@ -94,6 +102,7 @@ export function AudioCallOverlay(props: Props) {
   const onRetry = () => {
     if (rtc.mediaIssue === "devices" || rtc.mediaIssue === "unsupported") void rtc.prepare();
     else if (rtc.connectionPhase === "failed") void rtc.restart();
+    else if (call?.initiatorSide === "CUSTOMER" && call.status === "RINGING") void onAccept();
     else props.onRetry();
   };
 
@@ -139,7 +148,7 @@ export function resolveAudioMode(call: ApiCall | null, errorText: string, connec
   // активного разговора с кнопкой «Завершить», которой нечего было завершать.
   if (isTerminalCallStatus(call.status)) return "status";
   // Звонок всегда инициирует оператор, поэтому до ответа клиента это исходящий.
-  if (call.status === "REQUESTED" || call.status === "RINGING") return "ringing";
+  if (call.status === "REQUESTED" || call.status === "RINGING") return call.initiatorSide === "CUSTOMER" ? "incoming" : "ringing";
   if (call.status === "ACCEPTED") return connection === "connected" ? "active" : "connecting";
   if (connection === "reconnecting") return "reconnecting";
   if (connection === "failed") return "status";
@@ -167,16 +176,4 @@ function statusLabel(mode: AudioCallMode): string {
   if (mode === "connecting") return t("conversations.connecting");
   if (mode === "reconnecting") return t("conversations.reconnecting");
   return "";
-}
-
-function useElapsed(connectedAt: string | null, active: boolean) {
-  const [seconds, setSeconds] = useState(0);
-  useEffect(() => {
-    if (!connectedAt || !active) return;
-    const update = () => setSeconds(Math.max(0, Math.floor((Date.now() - new Date(connectedAt).getTime()) / 1000)));
-    update();
-    const timer = setInterval(update, 1000);
-    return () => clearInterval(timer);
-  }, [active, connectedAt]);
-  return seconds;
 }

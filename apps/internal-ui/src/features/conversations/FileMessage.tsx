@@ -19,7 +19,9 @@ function scrollFeedToLatest(event: SyntheticEvent<HTMLImageElement>) {
   if (node && node.scrollHeight - node.scrollTop - node.clientHeight < 400) node.scrollTop = node.scrollHeight;
 }
 
-export function FileMessage({ message, syntax = "markdown" }: { message: ApiMessage; syntax?: ConversationTextSyntax }) {
+export function FileMessage({ message, syntax = "markdown", caption = true }: {
+  message: ApiMessage; syntax?: ConversationTextSyntax; caption?: boolean;
+}) {
   const [lightbox, setLightbox] = useState(false);
   const url = message.attachmentUrl ? resolveApiUrl(message.attachmentUrl) : "";
   const name = message.attachmentName || t("conversations.file");
@@ -35,7 +37,7 @@ export function FileMessage({ message, syntax = "markdown" }: { message: ApiMess
       {image
         ? (
           <>
-            <button className="file-message-image" type="button" title={name} onClick={() => setLightbox(true)}>
+            <button className="file-message-image" type="button" data-tip={name} onClick={() => setLightbox(true)}>
               <img src={`${url}?inline`} alt={name} onLoad={scrollFeedToLatest} />
             </button>
             <ImageLightbox open={lightbox} url={`${url}?inline`} downloadUrl={url} name={name} size={message.attachmentSize} onClose={() => setLightbox(false)} />
@@ -45,13 +47,13 @@ export function FileMessage({ message, syntax = "markdown" }: { message: ApiMess
           <div className="file-message-card">
             <span className="file-message-icon"><Icon name="paperclip" size={16} /></span>
             <div className="file-message-meta">
-              <strong title={name}>{name}</strong>
+              <strong data-tip={name}>{name}</strong>
               <small>{message.attachmentSize ? formatSize(message.attachmentSize) : ""}</small>
             </div>
             <a className="link" href={url} download={name}>{t("common.download")}</a>
           </div>
         )}
-      {message.text && <div className="file-message-caption"><ConversationText text={message.text} syntax={syntax} /></div>}
+      {caption && message.text && <div className="file-message-caption"><ConversationText text={message.text} syntax={syntax} /></div>}
     </div>
   );
 }

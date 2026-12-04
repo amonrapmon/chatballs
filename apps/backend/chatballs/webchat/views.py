@@ -17,6 +17,7 @@ from chatballs.webchat.access import (
     _resolved_web_widget,
 )
 from chatballs.webchat.api_inputs import host_origin
+from chatballs.webchat.message_replies import widget_reply_target
 from chatballs.webchat.message_selectors import session_messages
 from chatballs.webchat.throttling import (
     WebchatSessionIssueThrottle,
@@ -32,19 +33,27 @@ class WebchatSessionView(_Public):
         with _resolved_web_widget(widget_key, channel_code) as (context, widget):
             if context is None or widget is None:
                 return Response({"detail": t("webchat.widget_unavailable")}, status=404)
+            from chatballs.identity.demo_seed.north_wind.loyalty_site import allow_loyalty_session
+
             if (
                 not widget.integration.channel.allow_anonymous_sessions
                 or not services.origin_allowed(widget, host_origin(request))
+                or not allow_loyalty_session(request, widget)
             ):
                 return Response({"detail": t("webchat.widget_unavailable")}, status=404)
-            result = services.issue_session(
-                context=context, widget=widget, fields=request.data.get("fields"),
-                pre_chat_fields=request.data.get("preChatFields"),
-                consent_version=request.data.get("consentVersion"),
-            )
+            consent = {"pre_chat_fields": request.data.get("preChatFields"),
+                       "consent_version": request.data.get("consentVersion")}
+            if "demoEntry" in request.data:
+                from chatballs.identity.demo_seed.north_wind.prepared_widget import (
+                    accept_prepared_chat,
+                )
+
+                result = accept_prepared_chat(context, widget, request.data["demoEntry"], **consent)
+            else:
+                result = services.issue_session(context=context, widget=widget, fields=request.data.get("fields"), **consent)
             if result is None:
                 return Response({"detail": t("webchat.widget_unavailable")}, status=404)
-            return Response(result, status=201)
+            return Response(result, status=201, headers={"Cache-Control": "no-store"})
 
 
 class WebchatFieldsView(_PublicSession):
@@ -71,6 +80,8 @@ class WebchatMessagesView(_PublicSession):
             if session is None:
                 return Response({"detail": t("webchat.session_not_found")}, status=401)
             attachment = request.FILES.get("file")
+            reply_to_id = widget_reply_target(session, request.data)
+            operation_id = services.message_operation(request.data)
             if attachment is not None:
                 problem = validate_upload(attachment)
                 if problem:
@@ -81,6 +92,8 @@ class WebchatMessagesView(_PublicSession):
                     filename=attachment.name or "file",
                     content_type=(attachment.content_type or "").split(";")[0],
                     caption=str(request.data.get("text", "")).strip()[:4000],
+                    reply_to_id=reply_to_id,
+                    operation_id=operation_id,
                 )
                 return Response({"ok": True}, status=201)
             text = str(request.data.get("text", "")).strip()
@@ -88,7 +101,7 @@ class WebchatMessagesView(_PublicSession):
                 return Response({"detail": t("ai.empty_message")}, status=400)
             if len(text) > 4000:
                 return Response({"detail": t("speech.text_too_long")}, status=400)
-            services.post_message(session, text)
+            services.post_message(session, text, reply_to_id=reply_to_id, operation_id=operation_id)
             return Response({"ok": True}, status=201)
 
     def get(self, request: Request) -> Response:

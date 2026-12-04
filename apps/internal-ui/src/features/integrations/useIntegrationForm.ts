@@ -7,12 +7,13 @@ import { connectionGroupSettings, formatAllowedOrigins, gatewayConfigPayload, in
 import { integrationProviderOptions } from "./integrationFormModel";
 import { EMPTY_GREEN_API_VALUES, greenApiReady, isGreenApiService, type GreenApiValues } from "./greenApiFields";
 
-export function useIntegrationForm({ initial, kind, allowedProviders, onSaved }: {
-  initial: Integration | null; kind: IntegrationKind; allowedProviders?: readonly IntegrationProvider[]; onSaved: () => void;
+export function useIntegrationForm({ initial, kind, allowedProviders, selectedProvider, onSaved }: {
+  initial: Integration | null; kind: IntegrationKind; allowedProviders?: readonly IntegrationProvider[];
+  selectedProvider?: IntegrationProvider; onSaved: () => void;
 }) {
   const isEdit = initial !== null;
   const options = integrationProviderOptions(kind, allowedProviders, initial?.provider);
-  const initialProvider = initial?.provider ?? (options[0]?.[0] as IntegrationProvider | undefined) ?? "OPENROUTER";
+  const initialProvider = initial?.provider ?? selectedProvider ?? (options[0]?.[0] as IntegrationProvider | undefined) ?? "CHATROUTER";
   const [provider, updateProvider] = useState<IntegrationProvider>(initialProvider);
   const [name, setName] = useState(initial?.name ?? "");
   const [secret, setSecret] = useState("");
@@ -31,7 +32,8 @@ export function useIntegrationForm({ initial, kind, allowedProviders, onSaved }:
     setGreenApiValues(current => ({ ...current, [field]: String(value ?? "") }));
   };
   const [sourceId, setSourceId] = useState(initial?.config.sourceId ?? "");
-  const [baseUrl, setBaseUrl] = useState(initial?.config.baseUrl ?? (initialProvider === "OPENAI" ? PROVIDERS.OPENAI.defaultBaseUrl : ""));
+  const [baseUrl, setBaseUrl] = useState(initial?.config.baseUrl ??
+    (initialProvider === "OPENAI" || (selectedProvider && selectedProvider !== "OPENROUTER") ? PROVIDERS[initialProvider].defaultBaseUrl : ""));
   const [defaultModel, setDefaultModel] = useState(initial?.config.defaultModel ?? PROVIDERS[initialProvider].defaultModel ?? "");
   const [transcriptionModel, setTranscriptionModel] = useState(initial?.config.transcriptionModel ?? "");
   const [proxyUrl, setProxyUrl] = useState(initial?.config.proxyUrl ?? "");
@@ -62,7 +64,8 @@ export function useIntegrationForm({ initial, kind, allowedProviders, onSaved }:
     updateProvider(next);
     setSecret("");
     setVkMirrorEnabled(false);
-    setBaseUrl(next === "OPENAI" ? PROVIDERS.OPENAI.defaultBaseUrl : "");
+    setBaseUrl(PROVIDERS[next].defaultBaseUrl ?? "");
+    setTranscriptionModel("");
     setDefaultModel(PROVIDERS[next].defaultModel ?? "");
     setError(null);
   }
@@ -77,7 +80,8 @@ export function useIntegrationForm({ initial, kind, allowedProviders, onSaved }:
     }
   }
 
-  const customReady = provider !== "CUSTOM" || (baseUrl.trim().length > 0 && defaultModel.trim().length > 0);
+  const modelRequired = meta.hasModel && provider !== "OPENAI" && provider !== "OPENROUTER";
+  const modelReady = (!modelRequired || Boolean(defaultModel.trim())) && (provider !== "CUSTOM" || Boolean(baseUrl.trim()));
   const emailReady = !isEmail || Boolean(emailConfig.email.trim() && emailConfig.imapHost.trim() && emailConfig.smtpHost.trim());
   // Без доменов виджет сохранится, но на сайте покажет «Чат временно недоступен»:
   // origin_allowed на пустом списке запрещает всё. Поэтому поле обязательное.
@@ -92,7 +96,7 @@ export function useIntegrationForm({ initial, kind, allowedProviders, onSaved }:
   const connectorReady = !isConnector || ["green_api_max", "green_api_telegram", "green_api_whatsapp", "custom_adapter"].includes(connectorService);
   const gatewayReady = !isGateway || (sourceId.trim().length > 0 && baseUrl.trim().length > 0);
   const ready = options.some(([option]) => option === provider) && name.trim().length > 0 &&
-    customReady && emailReady && webReady && connectorReady && gatewayReady && !lockedPlatform &&
+    modelReady && emailReady && webReady && connectorReady && gatewayReady && !lockedPlatform &&
     (!mustProvision || greenApiReady(greenApiValues)) &&
     (isEdit || !meta.testable || secret.trim().length > 0);
 

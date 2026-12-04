@@ -123,17 +123,14 @@ class ContactAvatarTests(TestCase):
         ), tenant_atomic(self.organization.id):
             refresh_contact_avatar(integration, self.inbound, self.contact)
         self.contact.refresh_from_db()
-        Conversation.objects.create(
-            organization=self.organization,
-            channel=self.channel,
-            contact=self.contact,
-        )
         url = contact_avatar_url_in(self.contact, self.organization.id)
         self.assertIn(f"/conversations/clients/{self.contact.id}/avatar/", url)
 
         client = APIClient()
         client.login(username="owner@example.com", password="temporary-password")
-        response = client.get(f"/api/v1/conversations/clients/{self.contact.id}/avatar/")
+        self.assertEqual(client.get(url).status_code, 404)
+        Conversation.objects.create(organization=self.organization, channel=self.channel, contact=self.contact)
+        response = client.get(url)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.headers["Content-Type"], "image/png")
         self.assertEqual(b"".join(response.streaming_content), PNG)

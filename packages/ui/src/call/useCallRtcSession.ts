@@ -1,7 +1,9 @@
+import { useCallDevices } from "./useCallDevices";
 import { CallRtcClient, type CallSide, type PublicCallState, type RtcConnectionPhase } from "@chatballs/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { isTerminalCallStatus } from "./audioCallStates";
+import { trackCallConnection } from "./callConnectionPhase";
 
 export type CallMediaIssue = "none" | "video" | "devices" | "unsupported";
 
@@ -18,8 +20,6 @@ type Options = {
 export function useCallRtcSession(options: Options) {
   const [localStream, setLocalStream] = useState<MediaStream | null>(null);
   const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null);
-  const [micOn, setMicOn] = useState(true);
-  const [camOn, setCamOn] = useState(true);
   const [remoteMicOn, setRemoteMicOn] = useState(true);
   const [remoteCamOn, setRemoteCamOn] = useState(true);
   const [mediaIssue, setMediaIssue] = useState<CallMediaIssue>("none");
@@ -32,6 +32,8 @@ export function useCallRtcSession(options: Options) {
   const generationRef = useRef(0);
   const videoEnabledRef = useRef(options.videoEnabled ?? true);
   videoEnabledRef.current = options.videoEnabled ?? true;
+  const devices = useCallDevices(options.side, options.resetKey, options.videoEnabled !== false, localRef, clientRef);
+  const { sync, preferences } = devices;
   const onCallStateRef = useRef(options.onCallState);
   onCallStateRef.current = options.onCallState;
 
@@ -62,19 +64,16 @@ export function useCallRtcSession(options: Options) {
       try {
         // Аудиозвонок запрашивает только микрофон. Видеозвонок сначала запрашивает
         // camera+microphone и честно откатывается в audio-only при проблеме камеры.
-        const constraints: MediaStreamConstraints = videoEnabledRef.current
-          ? { audio: true, video: true }
-          : { audio: true, video: false };
+        const { mic, cam } = preferences.current;
+        const video = videoEnabledRef.current && cam;
         let stream: MediaStream;
+        let issue: CallMediaIssue = "none";
         try {
-          stream = await navigator.mediaDevices.getUserMedia(constraints);
-          setMediaIssue("none");
-          if (!videoEnabledRef.current) setCamOn(false);
+          stream = mic || video ? await navigator.mediaDevices.getUserMedia({ audio: mic, video }) : new MediaStream();
         } catch {
-          if (!videoEnabledRef.current) throw new Error("audio devices unavailable");
+          if (!video || !mic) throw new Error("Media devices unavailable");
           stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
-          setCamOn(false);
-          setMediaIssue("video");
+          issue = "video";
         }
         if (generation !== generationRef.current) {
           stream.getTracks().forEach((track) => track.stop());
@@ -82,11 +81,12 @@ export function useCallRtcSession(options: Options) {
         }
         localRef.current = stream;
         setLocalStream(stream);
-        setMicOn(stream.getAudioTracks().some((track) => track.enabled));
+        sync(stream);
+        setMediaIssue(issue);
         return stream;
       } catch {
-        setCamOn(false);
-        setMicOn(false);
+        if (generation !== generationRef.current) return null;
+        sync(null);
         setMediaIssue("devices");
         return null;
       }
@@ -99,12 +99,10 @@ export function useCallRtcSession(options: Options) {
       }
     });
     return pending;
-  }, []);
+  }, [preferences, sync]);
 
   useEffect(() => {
     stop();
-    setMicOn(true);
-    setCamOn(videoEnabledRef.current);
     setRemoteMicOn(true);
     setRemoteCamOn(true);
     setMediaIssue("none");
@@ -132,6 +130,7 @@ export function useCallRtcSession(options: Options) {
         side: options.side,
         iceServers: options.iceServers,
         localStream: stream,
+        videoEnabled: videoEnabledRef.current,
         handlers: {
           onCallState: (call) => {
             onCallStateRef.current(call);
@@ -142,7 +141,7 @@ export function useCallRtcSession(options: Options) {
             setRemoteMicOn(mic);
             setRemoteCamOn(cam);
           },
-          onConnection: setConnectionPhase,
+          onConnection: trackCallConnection(setConnectionPhase),
           onClosed: stop,
         },
       });
@@ -157,22 +156,6 @@ export function useCallRtcSession(options: Options) {
     return pending;
   }, [options.accessToken, options.iceServers, options.side, prepare, stop]);
 
-  // Побочные эффекты (сигналинг + track.enabled) держим снаружи updater'а: React в
-  // StrictMode вызывает updater дважды, а внутри него они бы отработали по два раза.
-  const toggleMic = useCallback(() => {
-    const next = !micOn;
-    setMicOn(next);
-    clientRef.current?.setMediaState(next, camOn);
-    localRef.current?.getAudioTracks().forEach((track) => { track.enabled = next; });
-  }, [camOn, micOn]);
-
-  const toggleCam = useCallback(() => {
-    const next = !camOn;
-    setCamOn(next);
-    clientRef.current?.setMediaState(micOn, next);
-    localRef.current?.getVideoTracks().forEach((track) => { track.enabled = next; });
-  }, [camOn, micOn]);
-
   const end = useCallback(() => clientRef.current?.end(), []);
   const restart = useCallback(async () => {
     stop();
@@ -183,8 +166,8 @@ export function useCallRtcSession(options: Options) {
   return {
     localStream,
     remoteStream,
-    micOn,
-    camOn,
+    micOn: devices.micOn,
+    camOn: devices.camOn,
     remoteMicOn,
     remoteCamOn,
     mediaIssue,
@@ -195,7 +178,7 @@ export function useCallRtcSession(options: Options) {
     restart,
     end,
     stop,
-    toggleMic,
-    toggleCam,
+    toggleMic: devices.toggleMic,
+    toggleCam: devices.toggleCam,
   };
 }

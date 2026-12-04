@@ -16,6 +16,7 @@ import logging
 from django.db import transaction
 from django.utils import timezone
 
+from chatballs.channels.models import Channel
 from chatballs.conversations import transports
 from chatballs.conversations.ai_turn import request_ai_turn
 from chatballs.conversations.contact_avatars import refresh_contact_avatar
@@ -26,7 +27,9 @@ from chatballs.conversations.domain_events import (
     record_public_reply,
     record_queue_entry,
 )
-from chatballs.conversations.inbound_dedup import _already_processed
+from chatballs.conversations.inbound_dedup import _already_processed as _already_processed
+from chatballs.conversations.inbound_dedup import already_processed_inbound
+from chatballs.conversations.inbound_greeting import queue_inbound_greeting
 from chatballs.conversations.inbound_media import _store_attachment, _store_voice
 from chatballs.conversations.inbound_notifications import notify_inbound
 from chatballs.conversations.models import (
@@ -52,6 +55,10 @@ from chatballs.notifications.services import notify
 from chatballs.tenancy.context import TenantContext
 
 logger = logging.getLogger(__name__)
+
+
+class InvalidInboundReply(ValueError):
+    pass
 
 
 @transaction.atomic
@@ -83,11 +90,13 @@ def ingest_inbound(
             pk=integration.pk, organization_id=integration.organization_id,
             provider=IntegrationProvider.API_CONNECTOR,
         )
-    channel = integration.channel
+    # A poll batch can reuse the integration and its cached channel across
+    # messages. Resolve the current execution mode under the organization lock.
+    channel = Channel.objects.filter(pk=integration.channel_id, organization=organization).select_related("ai_agent").first()
     if channel is None:
         logger.warning("Integration %s has no channel — inbound dropped", integration.id)
         return
-    context = TenantContext.for_resource(channel.organization)
+    context = TenantContext.for_resource(organization)
     agent = getattr(channel, "ai_agent", None)
     ai_available = autonomous_allowed(channel, organization=organization, connection=integration)
     if not ai_available:
@@ -105,10 +114,11 @@ def ingest_inbound(
         if source_bound and connector_event_id
         else inbound.external_event_id or inbound.external_id
     )
-    if _already_processed(
-        context, source, event_key, inbound.text,
-        payload_hash=connector_fingerprint if source_bound else None,
-    ):
+    duplicate = (
+        _already_processed(context, source, event_key, inbound.text, payload_hash=connector_fingerprint)
+        if source_bound else already_processed_inbound(context, source, inbound)
+    )
+    if duplicate:
         return
 
     # Явный шаринг контакта: сообщение без текста, но с телефоном.
@@ -120,6 +130,9 @@ def ingest_inbound(
         or inbound.voice_unavailable
     )
     files = tuple(inbound.files or ())
+    external_files = bool(files and ai_available and agent.execution_mode == "external"
+                          and not is_contact_share and not is_voice)
+    caption_on_file = external_files and not inbound.content_html
     # Файлы без текста: сообщение-контейнер не создаём, каждый файл — своя реплика.
     files_only = bool(files) and not inbound.text and not is_contact_share and not is_voice
     if connector_media_announcement is not None:
@@ -141,7 +154,7 @@ def ingest_inbound(
         )
         if identity is None:
             contact = Contact.objects.create(
-                organization=channel.organization,
+                organization=organization,
                 name=inbound.display_name,
                 avatar_url=inbound.avatar_url,
             )
@@ -191,6 +204,7 @@ def ingest_inbound(
             )
         conversation = open_conversations.order_by("-last_activity_at").first()
         is_new = conversation is None
+        first_contact = False
         entered = False
         operation_id = operation_key(source, event_key)
         if conversation is None:
@@ -202,8 +216,9 @@ def ingest_inbound(
                     connection=integration, external_chat_id=inbound.chat_id,
                 )
             previous = previous_conversations.order_by("-created_at").first()
+            first_contact = previous is None
             conversation = Conversation.objects.create(
-                organization=channel.organization,
+                organization=organization,
                 channel=channel,
                 # Диалог наследует группу канала при создании (ADR-CHATBALLS-0043 §3).
                 group=channel.group,
@@ -221,11 +236,16 @@ def ingest_inbound(
                 record_fact(conversation, "FOLLOW_UP", operation_id=operation_id, actor_kind="CONTACT", connection=integration)
         elif inbound.chat_id and not conversation.external_chat_id:
             conversation.external_chat_id = inbound.chat_id
+        if inbound.reply_to_id is not None and not Message.objects.select_for_update().filter(
+            pk=inbound.reply_to_id, conversation=conversation,
+        ).exists():
+            raise InvalidInboundReply
 
         # Snapshot the mirror epoch while the Conversation lock is held; a
         # later scheduling step must not bless a turn older than a native reply.
         inbound_mirror_revision = current_revision(conversation_id=conversation.id)
 
+        message = None
         if connector_media_announcement is not None:
             from chatballs.conversations.connector_media_models import ConnectorMediaIngest
 
@@ -266,7 +286,7 @@ def ingest_inbound(
                 announce_event_id=connector_event_id or "",
                 announce_fingerprint=connector_fingerprint or "",
             )
-        elif not files_only:
+        elif not (files_only or caption_on_file):
             message = Message.objects.create(
                 conversation=conversation,
                 author_type=MessageAuthor.CONTACT,
@@ -282,17 +302,23 @@ def ingest_inbound(
                 external_id=inbound.external_id,
                 external_occurred_at=inbound.external_occurred_at,
                 external_reply_to_id=inbound.external_reply_to_id,
+                reply_to_id=inbound.reply_to_id,
             )
             if is_voice:
                 _store_voice(integration, inbound, message)
+        attachments = []
         for index, inbound_file in enumerate(files):
             file_message = Message.objects.create(
                 conversation=conversation,
                 author_type=MessageAuthor.CONTACT,
                 kind=MessageKind.FILE,
-                external_id=f"{inbound.external_id}:file:{index}" if not files_only or index else inbound.external_id,
+                text=inbound.text if caption_on_file and index == 0 else "",
+                external_id=(inbound.external_id if index == 0 and message is None
+                             else f"{inbound.external_id}:file:{index}"),
+                reply_to_id=inbound.reply_to_id if index == 0 and message is None else None,
             )
             _store_attachment(integration, inbound_file, file_message)
+            attachments.append(file_message)
         conversation.last_activity_at = timezone.now()
         update_fields = ["external_chat_id", "last_activity_at"]
         if conversation.control_mode == ControlMode.AI and not ai_available:
@@ -308,6 +334,13 @@ def ingest_inbound(
                 "subject": current.get("subject") or inbound.thread_meta.get("subject", ""),
             }
             update_fields.append("transport_meta")
+        greeted_start = queue_inbound_greeting(
+            context=context, conversation=conversation, identity=identity, integration=integration,
+            inbound=inbound, first_contact=first_contact,
+        )
+        if greeted_start and is_new and ai_available:
+            conversation.expected_responder = ExpectedResponder.CUSTOMER
+            update_fields.append("expected_responder")
         conversation.save(update_fields=update_fields)
         record_queue_entry(conversation, entered=entered, operation_id=operation_id, actor_kind="CONTACT", connection=integration)
         customer_message_received(conversation)
@@ -331,7 +364,7 @@ def ingest_inbound(
     # Файлы без текста: отвечать не на что — диалог уходит оператору, как при
     # недоступном AI, но без имитации сбоя. Голосовое сюда не попадает: его
     # расшифровка — это обращение к провайдеру, и она идёт ходом AI.
-    if files_only:
+    if files_only and not external_files:
         if conversation.control_mode == ControlMode.AI:
             entered = enter_queue(conversation)
             conversation.save(update_fields=QUEUE_FIELDS)
@@ -356,16 +389,20 @@ def ingest_inbound(
 
     # Операторский канал без активного агента сразу создаёт очередь и не
     # имитирует сбой AI перед клиентом.
-    if conversation.control_mode != ControlMode.AI:
+    if greeted_start or conversation.control_mode != ControlMode.AI:
         return
 
     # Ход AI — отдельная работа: обращение к модели ждёт ответа секунды и
     # десятки секунд, а приём входящих столько ждать не может. Здесь только
     # заявка; считает ход роль событий (chatballs.conversations.ai_turn).
-    request_ai_turn(
-        message=message,
-        user_id=inbound.user_id,
-        context=context,
-        is_new_conversation=is_new,
-        expected_revision=inbound_mirror_revision,
-    )
+    triggers = [message] if message is not None else []
+    if external_files:
+        triggers.extend(attachments)
+    for trigger in triggers:
+        request_ai_turn(
+            message=trigger,
+            user_id=inbound.user_id,
+            context=context,
+            is_new_conversation=is_new,
+            expected_revision=inbound_mirror_revision,
+        )

@@ -51,6 +51,7 @@ from chatballs.conversations.ai_turn_state import (
 from chatballs.conversations.ai_turn_state import (
     request_ai_turn as request_ai_turn,
 )
+from chatballs.conversations.message_replies import quoted_content
 from chatballs.conversations.models import (
     AiTurnState,
     Conversation,
@@ -135,7 +136,9 @@ def _begin(
         return None
     channel = conversation.channel
     agent = getattr(channel, "ai_agent", None)
-    if (agent is None or agent.execution_mode != "builtin" or not autonomous_allowed(channel, organization=organization,
+    from chatballs.identity.demo_seed.north_wind.executor_scope import uses_external_execution
+
+    if (agent is None or uses_external_execution(agent, conversation=conversation) or not autonomous_allowed(channel, organization=organization,
                                connection=conversation.connection, conversation=conversation)
             or message.ai_delivery.get("modeVersion", 1) != organization.operation_mode_version
             or message.ai_delivery.get("controlVersion", 0) != conversation.ai_control_version
@@ -150,7 +153,7 @@ def _begin(
         conversation=conversation,
         agent=agent,
         user_id=user_id,
-        query=message.text or message.transcript,
+        query=quoted_content(message, message.text or message.transcript),
         history=_history(conversation, agent.history_limit or HISTORY_LIMIT_DEFAULT),
         pseudonymizer=turn_pseudonymizer(conversation),
         is_new_conversation=is_new,
@@ -177,7 +180,7 @@ def _begin(
         ai_turn_result.store_voice_without_transcript(turn=turn, context=context)
         return None
     turn.embedding_job = plan_query_embedding(
-        agent=agent, query=turn.query, pseudonymizer=turn.pseudonymizer
+        agent=agent, query=turn.query, pseudonymizer=turn.pseudonymizer, conversation=conversation,
     )
     return turn
 
@@ -208,7 +211,7 @@ def _apply_transcript(*, turn: Turn, transcript: str, context: TenantContext) ->
     store_transcription(turn.message, transcript)
     turn.query = transcript
     turn.embedding_job = plan_query_embedding(
-        agent=turn.agent, query=transcript, pseudonymizer=turn.pseudonymizer
+        agent=turn.agent, query=transcript, pseudonymizer=turn.pseudonymizer, conversation=turn.conversation,
     )
     return True
 
@@ -236,6 +239,8 @@ def run_requested_turn(payload: dict, context: TenantContext) -> None:
         return
 
     from chatballs.conversations.autonomous_execution import guarded_call
+    from chatballs.identity.demo_seed.north_wind.dialogue_turn import try_reply
+    from chatballs.identity.demo_seed.north_wind.storefront_artifacts import storefront_artifacts
 
     if turn.transcription_job is not None:
         transcript = guarded_call(turn, context, _run_transcription, turn)
@@ -245,12 +250,16 @@ def run_requested_turn(payload: dict, context: TenantContext) -> None:
             if not _apply_transcript(turn=turn, transcript=transcript, context=context):
                 return
 
+    if (shop_reply := try_reply(turn, context)) is not None:
+        _deliver(turn, shop_reply, context)
+        return
+
     embedding = guarded_call(turn, context, run_query_embedding, turn.embedding_job)
     failure = None
-    with tenant_atomic(context):
+    with tenant_atomic(context), storefront_artifacts(turn.conversation.connection) as current:
         from chatballs.conversations.ai_turn_completion import refresh_turn_control
 
-        if not refresh_turn_control(turn, context):
+        if not current or not refresh_turn_control(turn, context):
             return
         try:
             plan = plan_chat(
@@ -275,7 +284,7 @@ def run_requested_turn(payload: dict, context: TenantContext) -> None:
     answer = guarded_call(turn, context, run_turn_chat, plan, time_left=_time_left(turn.message))
     if answer is None:
         return
-    with tenant_atomic(context):
-        outgoing = finish_requested_turn(turn, context, plan, answer)
+    with tenant_atomic(context), storefront_artifacts(turn.conversation.connection) as current:
+        outgoing = finish_requested_turn(turn, context, plan, answer) if current else None
     if outgoing is not None:
         _deliver(turn, outgoing, context)

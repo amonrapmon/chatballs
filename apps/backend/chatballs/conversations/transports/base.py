@@ -77,6 +77,7 @@ class InboundMessage:
     external_occurred_at: datetime | None = None
     # Внешняя ссылка на сообщение, на которое отвечает провайдер.
     external_reply_to_id: str = ""
+    reply_to_id: int | None = None
 
 
 def request_json(url: str, *, headers: dict | None = None, method: str = "GET", body: dict | None = None, proxy_url: str = "") -> dict:

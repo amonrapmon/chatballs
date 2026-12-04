@@ -85,13 +85,14 @@ def turn_pseudonymizer(conversation: Conversation | None) -> Pseudonymizer:
 
 
 def plan_query_embedding(
-    *, agent: AIAgent, query: str, pseudonymizer: Pseudonymizer, assistance: bool = False
+    *, agent: AIAgent, query: str, pseudonymizer: Pseudonymizer, assistance: bool = False,
+    conversation: Conversation | None = None,
 ) -> EmbeddingJob | None:
     """Шаг в транзакции: чем считать вектор вопроса. None — считать нечем.
 
     Вопрос уходит в модель эмбеддингов под маской той же карты хода.
     """
-    require_builtin(agent, assistance=assistance)
+    require_builtin(agent, assistance=assistance, conversation=conversation)
     if not query.strip():
         return None
     try:
@@ -152,7 +153,7 @@ def plan_chat(
     она собирается из контакта диалога. Данные клиента для привязанных
     параметров инструментов (`client`) по умолчанию тоже берутся из диалога.
     """
-    require_builtin(agent, assistance=assistance)
+    require_builtin(agent, assistance=assistance, conversation=conversation)
     if pseudonymizer is None:
         pseudonymizer = turn_pseudonymizer(conversation)
     embedding = embedding or QueryEmbedding()
@@ -179,7 +180,9 @@ def plan_chat(
         pseudonymizer=pseudonymizer,
         model=agent.model,
         params=agent.model_params or None,
-        timeout=settings.CHATBALLS_AI_TURN_TIMEOUT,
+        # run_chat caps each request (including tool rounds) at the remaining deadline.
+        timeout=(settings.CHATBALLS_AI_TURN_DEADLINE_SECONDS if assistance
+                 else settings.CHATBALLS_AI_TURN_TIMEOUT),
     )
     if client_context:
         # Контекст маскируется той же картой, затем экранируется построчно.
@@ -192,7 +195,7 @@ def plan_chat(
         job = replace(job, messages=messages)
     client, redactor, snapshot = diagnostic_context(agent, conversation, pseudonymizer, client)
     tools = plan_turn_tools(agent=agent, conversation=conversation, client=client,
-                           decisions=snapshot["toolAvailability"])
+                           decisions=snapshot["toolAvailability"], site_event_launch_id=site_event_launch_id)
     from chatballs.integrations.execution.ai_bridge import plan_actions
     tools.extend(plan_actions(agent, conversation, preview=action_preview if test_tenant else False,
                               test_tenant=test_tenant, test_client=client, turn_id=action_turn_id,

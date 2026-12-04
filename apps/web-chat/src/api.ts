@@ -1,4 +1,5 @@
 import type { WidgetAppearance } from "./widgetAppearance";
+import type { MessageQuote } from "@chatballs/ui";
 import type { MessagePresentation, WebSpeechCapabilities } from "@chatballs/contracts";
 import type { FieldSchema, PreChatConfig } from "./preChatModel";
 
@@ -6,7 +7,8 @@ import { t } from "./i18n";
 
 const API = "/api/v1/webchat";
 
-export type WidgetFeatures = { voiceMessages: boolean; audioCalls: boolean; videoCalls: boolean };
+export type WidgetCallFeatures = { audioCalls: boolean; videoCalls: boolean };
+export type WidgetFeatures = WidgetCallFeatures & { voiceMessages: boolean };
 
 export type WebConfig = {
   autonomous?: boolean;
@@ -22,18 +24,20 @@ export type WebConfig = {
   accent?: string;
   appearance?: WidgetAppearance;
   greeting?: string;
-  consent?: { text: string; version: string };
+  hasAgentGreeting?: boolean;
+  consent?: { text: string; version: string; disclosure?: string };
   quickReplies?: string[];
   fallback?: { label: string; url: string }[];
   fields?: FieldSchema[];
   preChat?: PreChatConfig;
   siteEvent?: import("@chatballs/contracts").PublicSiteEventRule | null;
+  siteEvents?: import("@chatballs/contracts").PublicSiteEventRule[];
 };
 
 // kind: "" — текст, "contact_request" — виджет рисует форму телефона,
 // "contact" — клиент поделился номером, "VOICE" — голосовое (см. hasAudio).
 export type WebAttachment = { name: string; contentType: string; size: number; available: boolean };
-export type WebMessage = MessagePresentation & { id: number; author: "client" | "ai" | "operator" | "system"; authorName?: string; hasAuthorAvatar?: boolean; systemEvent?: "specialist_joined" | ""; kind?: string; text: string; createdAt: string; durationSeconds?: number; hasAudio?: boolean; attachment?: WebAttachment };
+export type WebMessage = MessagePresentation & { conversationId?: number | null; id: number; replyTo?: number; replyQuote?: MessageQuote; author: "client" | "ai" | "operator" | "system"; authorName?: string; hasAuthorAvatar?: boolean; systemEvent?: "specialist_joined" | ""; kind?: string; text: string; createdAt: string; durationSeconds?: number; hasAudio?: boolean; attachment?: WebAttachment; northWindRecommendations?: import("./north-wind/PickupRecommendations").PickupRecommendationSet; northWindDocument?: import("./north-wind/ChatProposalDocument").ChatProposal };
 
 // Приглашение/состояние онлайн-звонка (SPEC-CHATBALLS-0013).
 export type CallKind = "AUDIO" | "VIDEO";
@@ -41,6 +45,7 @@ export type CallInfo = {
   callId: string;
   status: string;
   kind: CallKind;
+  initiatorSide?: "STAFF" | "CUSTOMER";
   expiresAt?: string;
   staffName?: string;
   endedBy?: string | null;
@@ -60,9 +65,9 @@ export type CallStateEnvelope = { call: CallInfo; iceServers: RTCIceServer[] };
 // надо начать с чистого листа, иначе клиент видит переписку, которой нет.
 // thinking — агент уже считает ответ: он приходит не в том же запросе, что
 // вопрос, и без этого признака клиент не понимал бы, ждать ему или нет.
-export type Poll = { playback?: { playbackAvailable: boolean; ttsRevision: string; consentCurrent?: boolean }; autonomous?: boolean; state: "ai" | "operator" | "waiting"; lifecycle: string; messages: WebMessage[]; ratingRequests?: import("./ratings/api").RatingRequest[]; call?: CallInfo | null; reset?: boolean; thinking?: boolean; siteEvent?: import("@chatballs/contracts").SiteEventState | null };
+export type Poll = { conversationId?: number | null; greeting?: string; playback?: { playbackAvailable: boolean; ttsRevision: string; consentCurrent?: boolean }; autonomous?: boolean; state: "ai" | "operator" | "waiting"; lifecycle: string; messages: WebMessage[]; ratingRequests?: import("./ratings/api").RatingRequest[]; call?: CallInfo | null; callFeatures?: WidgetCallFeatures; reset?: boolean; thinking?: boolean; siteEvent?: import("@chatballs/contracts").SiteEventState | null };
 
-export type WidgetEntry = { widgetKey?: string; channel?: string };
+export type WidgetEntry = { widgetKey?: string; channel?: string; demoEntry?: string };
 
 function entryQuery(entry: WidgetEntry): string {
   if (entry.widgetKey) return `widgetKey=${encodeURIComponent(entry.widgetKey)}`;
@@ -95,34 +100,50 @@ export async function sendSiteFields(token: string, fields: SiteFields): Promise
   return r.ok;
 }
 
-export async function sendMessage(token: string, text: string): Promise<boolean> {
+export class WidgetSendError extends Error {
+  constructor(message: string, readonly invalidReply: boolean) { super(message); }
+}
+
+async function sent(response: Response): Promise<boolean> {
+  if (response.ok) return true;
+  const fields = await response.json().catch(() => ({}));
+  const reason = fields?.replyTo ?? fields?.detail;
+  const message = Array.isArray(reason) ? reason[0] : reason;
+  throw new WidgetSendError(typeof message === "string" ? message : "", Boolean(fields?.replyTo));
+}
+
+export async function sendMessage(token: string, text: string, replyTo?: number, operationId?: string): Promise<boolean> {
   const r = await fetch(`${API}/messages/`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-    body: JSON.stringify({ text }),
+    body: JSON.stringify({ text, replyTo, operationId }),
   });
-  return r.ok;
+  return sent(r);
 }
 
-export async function sendVoice(token: string, audio: Blob, durationSeconds: number, hostOrigin = ""): Promise<boolean> {
+export async function sendVoice(token: string, audio: Blob, durationSeconds: number, hostOrigin = "", replyTo?: number, operationId?: string): Promise<boolean> {
   const body = new FormData();
   const type = (audio.type || "audio/webm").split(";")[0];
   body.append("audio", audio, `voice.${type.split("/")[1] || "webm"}`);
   body.append("duration", String(Math.round(durationSeconds)));
   body.append("hostOrigin", hostOrigin);
+  if (replyTo !== undefined) body.append("replyTo", String(replyTo));
+  if (operationId) body.append("operationId", operationId);
   const r = await fetch(`${API}/messages/`, { method: "POST", headers: { Authorization: `Bearer ${token}` }, body });
-  return r.ok;
+  return sent(r);
 }
 
 export const MAX_FILE_BYTES = 20 * 1024 * 1024;
 
 // Файл или фото из виджета: multipart file + подпись text.
-export async function sendFile(token: string, file: File, caption: string): Promise<boolean> {
+export async function sendFile(token: string, file: File, caption: string, replyTo?: number, operationId?: string): Promise<boolean> {
   const body = new FormData();
   body.append("file", file, file.name);
   if (caption) body.append("text", caption);
+  if (replyTo !== undefined) body.append("replyTo", String(replyTo));
+  if (operationId) body.append("operationId", operationId);
   const r = await fetch(`${API}/messages/`, { method: "POST", headers: { Authorization: `Bearer ${token}` }, body });
-  return r.ok;
+  return sent(r);
 }
 
 // URL вложения: <img src>/<a href> не умеют заголовки — токен идёт параметром.
@@ -176,6 +197,19 @@ export async function openWebchatCall(sessionToken: string): Promise<CallBootstr
   return r.json();
 }
 
+export async function requestWebchatCall(sessionToken: string, kind: CallKind, hostOrigin: string): Promise<CallBootstrap> {
+  const response = await fetch(`${API}/call/request/`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${sessionToken}` },
+    body: JSON.stringify({ kind, hostOrigin }),
+  });
+  if (!response.ok) {
+    const payload = await response.json().catch(() => null);
+    throw new Error(payload?.detail || t("call.could_not_connect"));
+  }
+  return response.json();
+}
+
 // Виджет: отклонить приглашение, не открывая страницу звонка.
 export async function declineWebchatCall(sessionToken: string): Promise<boolean> {
   const r = await fetch(`${API}/call/decline/`, {
@@ -198,6 +232,7 @@ export async function resolveCallInvite(inviteToken: string): Promise<CallBootst
 
 async function callAccessAction(action: "accept" | "decline" | "end", accessToken: string): Promise<CallInfo> {
   const r = await fetch(`${CALLS_API}/access/${action}/`, {
+    signal: AbortSignal.timeout(10000),
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${accessToken}` },
   });

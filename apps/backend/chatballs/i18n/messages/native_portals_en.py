@@ -1,6 +1,16 @@
 """Native portal action labels."""
 
 MESSAGES = {
+    "native.portals.logo.get": "Read portal logo",
+    "native.portals.logo.post": "Upload portal logo",
+    "native.portals.logo.delete": "Remove portal logo",
+    "native.portals.public.logo.get": "Read public portal logo",
+    "native.portals.article.order.post": "Reorder article",
+    "native.portal_fields.placement": "Insertion position",
+    "portals.invalid_visibility": "Choose a portal visibility option",
+    "portals.invalid_article_order": "Choose another article in the same section",
+    "native.portal_fields.linkOnly": "Link only",
+    "native.portal_fields.logoUrl": "Portal logo",
     "native.portals.get": "Find portals",
     "native.portals.post": "Create a portal",
     "native.portals.detail.get": "Read portal settings",
@@ -60,6 +70,7 @@ MESSAGES = {
     "native.portal_fields.updatedAt": "Updated at",
     "native.portal_fields.categoryCount": "Category count",
     "native.portal_fields.articleCount": "Article count",
+    "native.portal_fields.system": "System section",
     "native.portal_fields.creation": "Portal creation",
     "native.portal_fields.available": "Available",
     "native.portal_fields.canCreate": "Can create",

@@ -60,6 +60,7 @@ from chatballs.conversations.models import (
 from chatballs.conversations.services import ClaimError, claim_locked_conversation
 from chatballs.events.services import DomainEvent, enqueue_event
 from chatballs.i18n import t
+from chatballs.identity.operation_modes import lock_organization
 from chatballs.integrations.features import call_allowed
 from chatballs.integrations.models import IntegrationProvider
 from chatballs.tenancy.context import TenantContext
@@ -129,6 +130,7 @@ def create_call_request(
     initiator = context.actor_user
     if initiator is None or context.membership is None:
         raise CallAccessDenied(t("calls.operator_context_required"))
+    lock_organization(context.organization_id)
     conversation = (
         Conversation.objects.select_for_update()
         .select_related("channel")
@@ -236,6 +238,7 @@ def issue_staff_access_token(*, context: TenantContext, call_session: CallSessio
     )
 
 
+@transaction.atomic
 def cancel_call(*, context: TenantContext, call_session: CallSession) -> CallSession:
     """Оператор закончил звонок — из любой фазы, в которой тот ещё жив.
 
@@ -249,9 +252,16 @@ def cancel_call(*, context: TenantContext, call_session: CallSession) -> CallSes
     user = context.actor_user
     if user is None or context.membership is None:
         raise CallAccessDenied(t("calls.operator_context_required"))
+    if call_session.queue_deadline:
+        lock_organization(context.organization_id)
+        call_session = CallSession.objects.select_for_update().get(pk=call_session.pk, organization_id=context.organization_id)
     ensure_call_access(user=context.membership, call_session=call_session)
     if not call_session.participants.filter(side=ParticipantSide.STAFF, user=user).exists():
         raise CallConflict(t("calls.not_a_participant"))
+    if call_session.queue_deadline and call_session.status == CallStatus.RINGING:
+        from chatballs.calls.queue_routing import decline_current_offer
+
+        return decline_current_offer(context, call_session)
     try:
         # Повторный вызов идемпотентен: у завершённого звонка finish_call
         # возвращает его как есть.

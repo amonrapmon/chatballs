@@ -20,6 +20,7 @@ from chatballs.integrations.action_catalog.settings_schemas import (
     COMMUNICATION,
     COMMUNICATION_INPUT,
     DEMO,
+    DEMO_ACCOUNT,
     EDIT,
     ONBOARDING,
     ONBOARDING_INPUT,
@@ -65,13 +66,12 @@ def logo(context, values, *, operation):
     return OperationResult(ResultState.COMPLETED, result)
 
 
-def demo(context, values, *, command=None):
-    if command:
-        command(context=context.tenant, actor=context.tenant.actor_user)
-    result = demo_service.demo_status(context.tenant.organization)
+def demo(context, values):
+    status = demo_service.demo_status(context.tenant.organization)
+    result = {name: status[name] for name, _ in DEMO.properties}
     # The ordinary demo login form keeps its public demonstration credential.
     # Automation receives account metadata, never a usable password.
-    result["accounts"] = [{key: value for key, value in row.items() if key != "password"}
+    result["accounts"] = [{key: row[key] for key, _ in DEMO_ACCOUNT.properties}
         for row in result["accounts"]]
     # Worker exceptions can contain storage/provider credentials. Only the
     # confirmed failure status belongs in the automation result, not raw text.
@@ -92,8 +92,6 @@ for key, inputs, outputs, handler, method, route, module, view, capability, effe
     ("settings.communication.get", obj(), COMMUNICATION, partial(query, service=read_communication), "GET", "administration/communication/", "integrations.feature_views", "CommunicationSettingsView", "settings.view", Effect.READ, "local"),
     ("settings.communication.patch", COMMUNICATION_INPUT, COMMUNICATION, partial(query, service=update_communication, body=True), "PATCH", "administration/communication/", "integrations.feature_views", "CommunicationSettingsView", "company.manage", Effect.UPDATE, "local"),
     ("settings.demo.get", obj(), DEMO, demo, "GET", "demo/", "identity.demo_views", "DemoDataView", "settings.view", Effect.READ, "local"),
-    ("settings.demo.post", obj(), DEMO, partial(demo, command=demo_service.request_install), "POST", "demo/", "identity.demo_views", "DemoDataView", "company.manage", Effect.CREATE, "local"),
-    ("settings.demo.delete", obj(), DEMO, partial(demo, command=demo_service.request_remove), "DELETE", "demo/", "identity.demo_views", "DemoDataView", "company.manage", Effect.DELETE, "local"),
 ):
     action(key=key, title=f"native.{key}", input=inputs, output=outputs, handler=handler,
         capability=capability, scope="organization", route=f"company/{route}",

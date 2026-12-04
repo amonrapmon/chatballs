@@ -12,12 +12,12 @@ export default defineConfig(({ mode }) => {
     base: "/chat/",
     build: {
       rollupOptions: {
-        // Два entry: панель чата (iframe) и клиентская страница звонка
-        // (nginx: /calls/<token> → /chat/call.html).
+        // Панель чата и отдельные клиентские страницы.
         input: {
           main: "index.html",
           call: "call.html",
           rating: "rating.html",
+          northWind: "north-wind.html",
         },
       },
     },
@@ -27,6 +27,7 @@ export default defineConfig(({ mode }) => {
       watch: env.VITE_DEV_POLL ? { usePolling: true, interval: 1000 } : undefined,
       proxy: devApiTarget ? {
         "/api": { target: devApiTarget, changeOrigin: false },
+        "/ws/calls/": { target: devApiTarget, changeOrigin: false, ws: true },
         "/chat-widget.js": { target: devApiTarget, changeOrigin: false },
       } : undefined,
       host: true,

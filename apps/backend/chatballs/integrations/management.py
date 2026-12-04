@@ -6,12 +6,14 @@ from django.core.exceptions import ValidationError
 
 from chatballs.i18n import t
 from chatballs.integrations import services
+from chatballs.integrations.chatrouter_balance import chatrouter_connection, read_balance
+from chatballs.integrations.checking import check_chatrouter, finish_integration_check
 from chatballs.integrations.connector_settings import AI_OUTBOUND_ENABLED, MIRROR_ENABLED
 from chatballs.integrations.deletion import delete_integration
 from chatballs.integrations.external_server import validate_http_address
 from chatballs.integrations.external_tools import refresh_tools
 from chatballs.integrations.management_inputs import integration_input
-from chatballs.integrations.models import IntegrationProvider
+from chatballs.integrations.models import Integration, IntegrationProvider
 from chatballs.integrations.read_only import confirm_read_only, revoke_read_only
 from chatballs.integrations.selectors import integration_for_context, integrations_for_context
 from chatballs.integrations.serializers import integration_payload
@@ -41,6 +43,24 @@ def listing(context):
     require(context)
     with tenant_atomic(context):
         return {"items": [integration_payload(row) for row in integrations_for_context(context)]}
+
+
+def provider_balance(context, integration_id):
+    require(context)
+    rows = Integration.objects.filter(
+        pk=integration_id, organization_id=context.organization_id, provider=IntegrationProvider.CHATROUTER,
+    ).only("config", "secret")
+    with tenant_atomic(context):
+        base_url, secret, proxy_url = chatrouter_connection(rows.get())
+    if not secret:
+        return {"balance": None}
+
+    balance = read_balance(base_url=base_url, secret=secret, proxy_url=proxy_url)
+    require(context)
+    with tenant_atomic(context):
+        if chatrouter_connection(rows.get()) != (base_url, secret, proxy_url):
+            balance = None
+    return {"balance": balance}
 
 
 def create(context, body, *, request=None):
@@ -79,18 +99,37 @@ def checked(context, integration_id, body=None, *, refresh=False, request=None):
 
     with tenant_atomic(context):
         row = load(context, integration_id)
-        if refresh or row.provider != "YANDEX_SPEECHKIT":
+        if refresh or row.provider not in {IntegrationProvider.YANDEX_SPEECHKIT, IntegrationProvider.CHATROUTER}:
             operation = refresh_tools if refresh else services.test_integration
             row = operation(context=context, integration=row)
             audit(context, "integrations.tools_refreshed" if refresh else "integrations.integration_tested",
                 row.pk, request=request)
             return {"integration": integration_payload(row)}
-        job = prepare_check(row, (body or {}).get("capability", "stt"))
+        if row.provider == IntegrationProvider.CHATROUTER:
+            chatrouter = row
+        else:
+            chatrouter = None
+            job = prepare_check(row, (body or {}).get("capability", "stt"))
+    if chatrouter is not None:
+        return _checked_chatrouter(context, chatrouter, request)
     error_code = run_check(job)
     with tenant_atomic(context):
         require(context, "integrations.manage")
         row = finish_check(context, job, error_code)
         audit(context, "integrations.integration_tested", row.pk, request=request)
+        return {"integration": integration_payload(row)}
+
+
+def _checked_chatrouter(context, snapshot, request):
+    result = check_chatrouter(snapshot)
+    with tenant_atomic(context):
+        require(context, "integrations.manage")
+        row = Integration.objects.select_for_update().get(
+            pk=snapshot.pk, organization_id=context.organization_id, provider=IntegrationProvider.CHATROUTER,
+        )
+        if row.updated_at == snapshot.updated_at:
+            row = finish_integration_check(row, result)
+            audit(context, "integrations.integration_tested", row.pk, request=request)
         return {"integration": integration_payload(row)}
 
 

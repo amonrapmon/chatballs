@@ -5,12 +5,14 @@ from django.utils import timezone
 
 from chatballs.calls.errors import CallInvalidTransition
 from chatballs.calls.models import (
+    PENDING_CALL_STATUSES,
     TERMINAL_CALL_STATUSES,
     CallEndedBy,
     CallSession,
     CallStatus,
     ParticipantSide,
 )
+from chatballs.calls.queue_events import queue_changed_on_commit
 from chatballs.conversations.models import Message, MessageAuthor, SystemEvent
 from chatballs.i18n import t
 
@@ -58,8 +60,14 @@ def _timeline_event(call: CallSession, target_status: str) -> tuple[str, dict]:
     """Код события и параметры для строки таймлайна."""
 
     code = _TIMELINE_EVENTS.get(target_status, "")
+    if target_status == CallStatus.CANCELLED and call.ended_by == CallEndedBy.SYSTEM:
+        return code, {"callSettingDisabled": True}
     if code == SystemEvent.CALL_ENDED and call.duration_seconds is not None:
         return code, {"duration": _format_duration(call.duration_seconds)}
+    if call.initiator_side == ParticipantSide.CUSTOMER and target_status in {
+        CallStatus.ACCEPTED, CallStatus.DECLINED, CallStatus.CANCELLED, CallStatus.MISSED,
+    }:
+        return code, {"customerInitiated": True}
     return code, {}
 
 
@@ -67,12 +75,22 @@ def _timeline_text(call: CallSession, target_status: str) -> str | None:
     # Системные события звонка в timeline диалога (SPEC-CHATBALLS-0013 §13).
     # Вызывается только при фактической смене статуса — retry дублей не даёт.
     if target_status == CallStatus.ACCEPTED:
+        if call.initiator_side == ParticipantSide.CUSTOMER:
+            return "Оператор принял звонок"
         return "Клиент принял приглашение на звонок"
     if target_status == CallStatus.DECLINED:
+        if call.initiator_side == ParticipantSide.CUSTOMER:
+            return "Оператор отклонил звонок"
         return "Клиент отклонил приглашение на звонок"
     if target_status == CallStatus.CANCELLED:
+        if call.ended_by == CallEndedBy.SYSTEM:
+            return ""
+        if call.initiator_side == ParticipantSide.CUSTOMER:
+            return "Клиент отменил звонок"
         return "Сотрудник отменил приглашение на звонок"
     if target_status == CallStatus.MISSED:
+        if call.initiator_side == ParticipantSide.CUSTOMER:
+            return "Звонок пропущен: оператор не ответил"
         return "Звонок пропущен: клиент не ответил"
     if target_status == CallStatus.EXPIRED:
         return "Приглашение на звонок истекло"
@@ -108,6 +126,7 @@ def transition_call(
         raise CallInvalidTransition(t("calls.failure_code_required"))
 
     now = timezone.now()
+    left_queue = call.queue_deadline and call.status in PENDING_CALL_STATUSES and target_status not in PENDING_CALL_STATUSES
     update_fields = ["status", "updated_at"]
     call.status = target_status
     if target_status == CallStatus.ACCEPTED:
@@ -130,6 +149,8 @@ def transition_call(
         call.failure_code = normalized_failure_code
         update_fields.append("failure_code")
     call.save(update_fields=update_fields)
+    if left_queue or target_status == CallStatus.ACTIVE or target_status in TERMINAL_CALL_STATUSES:
+        queue_changed_on_commit(call.organization_id)
     timeline_text = _timeline_text(call, target_status)
     if timeline_text is not None:
         event, params = _timeline_event(call, target_status)
@@ -162,7 +183,7 @@ def finish_call(*, call_session_id, side: str) -> CallSession:
     elif call.status in {CallStatus.ACCEPTED, CallStatus.CONNECTING}:
         target_status = CallStatus.FAILED
         failure_code = "ABORTED_BEFORE_CONNECT"
-    elif side == ParticipantSide.STAFF:
+    elif side == call.initiator_side:
         target_status = CallStatus.CANCELLED
         failure_code = ""
     else:
