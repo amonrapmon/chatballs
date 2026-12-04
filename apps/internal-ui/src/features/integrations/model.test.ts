@@ -108,8 +108,12 @@ describe("integration provider compatibility", () => {
       "GATEWAY",
     ]);
     expect(providerOptions("LLM_PROVIDER").map(([provider]) => provider)).toEqual([
+      "CHATROUTER",
       "OPENAI",
       "OPENROUTER",
+      "ANTHROPIC",
+      "GEMINI",
+      "GROQ",
       "CUSTOM",
       "DEMO",
     ]);

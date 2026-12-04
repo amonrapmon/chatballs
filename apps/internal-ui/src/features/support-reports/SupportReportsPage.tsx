@@ -34,7 +34,7 @@ export function SupportReportsPage({ onDialogs }: { onDialogs: () => void }) {
       <ReportExport key={state.scopeKey} disabled={state.needsConnection || state.loading || state.error || !result || Boolean(empty) || !directory?.actions.includes("reports.export")} filters={filters} directory={directory} groups={groups} generatedAt={result?.report.generatedAt} />
     </div>
     {filters && directory && state.available && <ReportFilters filters={filters} directory={directory} groups={groups} change={state.setFilters} reset={state.reset} periodOpen={periodOpen} setPeriodOpen={setPeriodOpen} />}
-    {state.available && <UnderlineTabs value={tab} onChange={setTab} items={[{ key: "conversations", label: t("reports.conversations") }, { key: "workload", label: t("reports.workload") },
+    {state.available && <UnderlineTabs className="is-surface-wide" value={tab} onChange={setTab} items={[{ key: "conversations", label: t("reports.conversations") }, { key: "workload", label: t("reports.workload") },
       { key: "ratings", label: t("reports.ratings") }, { key: "quality", label: t("reports.quality") }]} />}
     {revoked && directory ? <ReportRevoked occurredAt={revoked} timezone={directory.timezone} onDialogs={onDialogs} />
       : state.needsConnection ? <div className="report-coverage" role="status"><Icon name="info" size={16} />
@@ -46,7 +46,7 @@ export function SupportReportsPage({ onDialogs }: { onDialogs: () => void }) {
         group={groups.find((item) => String(item.id) === filters?.group)?.name}
         connection={directory?.connections.find((item) => String(item.id) === filters?.connection)?.name}
         retry={state.retry} reset={state.reset} selectPeriod={() => setPeriodOpen(true)} /> : result && directory && <>
-        {!late && !result.report.coverage.complete && <div className="report-coverage" title={coverageTitle(result.report)}><Icon name="warning" size={16} />
+        {!late && !result.report.coverage.complete && <div className="report-coverage" data-tip={coverageTitle(result.report)}><Icon name="warning" size={16} />
           <span><b>{t("reports.partial_banner")}</b> {result.report.coverage.availableFrom ? coverageTitle(result.report) : t("reports.partial_note")}</span>
         </div>}
         {tab === "conversations" ? <><ReportMetrics report={result.report} /><ReportChart days={result.days} /><ReportEmployees report={result.report} employees={directory.employees} /></>

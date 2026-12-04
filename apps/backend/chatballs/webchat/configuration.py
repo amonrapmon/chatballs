@@ -12,7 +12,7 @@ from chatballs.webchat.models import WebChatWidget
 from chatballs.webchat.pre_chat import pre_chat_payload
 from chatballs.webchat.recording_configuration import public_recording
 from chatballs.webchat.sessions import origin_allowed
-from chatballs.webchat.site_event_config import public_rule
+from chatballs.webchat.site_event_config import public_rule, public_rules
 
 
 def public_config(*, context: TenantContext, widget: WebChatWidget, origin: str) -> dict:
@@ -45,11 +45,12 @@ def public_config(*, context: TenantContext, widget: WebChatWidget, origin: str)
     recording.update(public_synthesis(integration))
     consent_text = clean_consent_html(str(consent.get("consent_text") or "")) or t("webchat.default_consent", language=language)
     from chatballs.ai.external_agents.consent import disclosure_html
+    from chatballs.ai.greeting import agent_greeting
     from chatballs.webchat.consent import current_version
 
-    consent_text += disclosure_html(widget, language=language)
+    disclosure = disclosure_html(widget, language=language)
     if integration.config.get("answerPlaybackEnabled", False):
-        consent_text += "<p>" + t("speech.consent_disclosure", language=language) + "</p>"
+        disclosure += "<p>" + t("speech.consent_disclosure", language=language) + "</p>"
     return {
         "available": True,
         "autonomous": _autonomous(integration),
@@ -65,10 +66,12 @@ def public_config(*, context: TenantContext, widget: WebChatWidget, origin: str)
         "accent": appearance["accent"],
         "appearance": appearance,
         "greeting": cfg.get("greeting") or t("webchat.default_greeting", language=language),
+        "hasAgentGreeting": bool(agent_greeting(channel)),
         "consent": {
             # Запись могла сохраниться до очистки — наружу уходит только
             # безопасная разметка (SPEC-0020 R-15).
             "text": consent_text,
+            **({"disclosure": disclosure} if disclosure else {}),
             "version": current_version(widget),
         },
         "quickReplies": cfg.get("quick_replies") or [],
@@ -76,6 +79,7 @@ def public_config(*, context: TenantContext, widget: WebChatWidget, origin: str)
         "fields": cfg.get("fields") or [],
         "preChat": pre_chat_payload(integration.config),
         "siteEvent": public_rule(integration),
+        **({"siteEvents": public_rules(integration)} if integration.config.get("northWindSiteEvents") else {}),
         "fallback": fallback,
     }
 

@@ -19,6 +19,8 @@ export type SupportPortal = {
   publicId: string;
   slug: string;
   hostedDomain: string;
+  hostedUrl: string;
+  logoUrl: string | null;
   customDomain: string | null;
   customDomainAddress: {
     name: string;
@@ -53,6 +55,8 @@ export type PortalCategory = {
   parentId: number | null;
   sortOrder: number;
   articleCount: number;
+  isSystem?: boolean;
+  linkOnly: boolean;
 };
 
 export type ArticleRevision = {
@@ -83,6 +87,7 @@ export type PortalArticle = {
   slug: string;
   locale: string;
   status: ArticleStatus;
+  linkOnly: boolean;
   category: PortalCategory;
   publishedRevision: ArticleRevision | null;
   latestRevision: Omit<ArticleRevision, "content"> | null;
@@ -134,12 +139,15 @@ export {
   listSupportPortals,
   loadPortalArticle,
   loadSupportPortal,
+  movePortalArticle,
   publishArticleRevision,
+  removePortalLogo,
   setPortalCustomDomain,
   updatePortalArticle,
   updatePortalCategory,
   updateSupportPortal,
   uploadArticleFile,
+  uploadPortalLogo,
   verifyPortalCustomDomain,
 } from "./api";
 

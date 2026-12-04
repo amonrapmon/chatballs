@@ -4,7 +4,7 @@ from chatballs.integrations.connector_settings import AI_OUTBOUND_ENABLED, MIRRO
 from chatballs.integrations.external_server import external_server_payload, is_external_server
 from chatballs.integrations.external_tools import tools_payload
 from chatballs.integrations.models import Integration, IntegrationProvider
-from chatballs.webchat.appearance import stored_appearance
+from chatballs.webchat.appearance import appearance_payload
 from chatballs.webchat.consent_html import clean_consent_html
 from chatballs.webchat.field_schema import fields_payload
 from chatballs.webchat.pre_chat import pre_chat_payload
@@ -75,6 +75,7 @@ def integration_payload(integration: Integration) -> dict[str, object]:
         "secretMasked": ("••••••••" if integration.provider == IntegrationProvider.API_CONNECTOR and integration.secret
                          else secret_mask(integration.secret)),
         "isActive": integration.is_active,
+        "balance": integration.provider_balance,
         "config": {
             "baseUrl": integration.config.get("base_url", ""),
             "defaultModel": integration.config.get("default_model", ""),
@@ -100,7 +101,7 @@ def integration_payload(integration: Integration) -> dict[str, object]:
             # Свои поля веб-подключения (SPEC-0019).
             "fields": fields_payload(integration.config.get("fields", [])),
             "appearance": (
-                stored_appearance(integration.config)
+                appearance_payload(integration.config)
                 if integration.provider == IntegrationProvider.WEB
                 else None
             ),

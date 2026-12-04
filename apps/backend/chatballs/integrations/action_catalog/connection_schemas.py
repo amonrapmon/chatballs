@@ -5,6 +5,7 @@ from dataclasses import replace
 from chatballs.integrations.action_catalog.schema import enum, obj
 from chatballs.integrations.adapters.schema import TypeSpec
 from chatballs.integrations.connector_settings import AI_OUTBOUND_ENABLED, MIRROR_ENABLED
+from chatballs.integrations.http_methods import METHODS
 from chatballs.integrations.models import IntegrationProvider
 
 
@@ -46,7 +47,7 @@ CONFIG = obj(**CONFIG_FIELDS, siteEventAvailable=field("siteEventAvailable", "bo
 HEADER = obj(name=field("name"), secret=field("isSecret", "boolean"), value=field("value", secret=True))
 EXTERNAL_INPUT = obj(description=field("description"), url=field("url"),
     headers=field("headers", "array", items=HEADER), toolName=field("toolName"),
-    method=named("method", enum(("GET", "POST"), "native.connection_method")),
+    method=named("method", enum(METHODS, "native.connection_method")),
     readOnly=field("readOnly", "boolean"), parameters=field("parameters", "array", items=TypeSpec("json")))
 EDIT = dict(name=field("name"), secret=field("secret", secret=True),
     config=named("config", obj(**{**CONFIG_FIELDS, "proxyUrl": field("proxyUrl", secret=True)})),
@@ -61,6 +62,7 @@ CONNECTION = obj(id=field("integration", "integer"), name=field("name"), provide
     kind=named("kind", enum(("LLM_PROVIDER", "MESSENGER", "EXTERNAL_SERVER", "SERVICE", "SPEECH_PROVIDER"), "native.connection_kind")),
     hasSecret=field("hasSecret", "boolean"), secretMasked=field("secretMasked"),
     isActive=field("isActive", "boolean"), config=named("config", CONFIG),
+    balance=replace(named("balance", obj(amount=field("amount"), currency=field("currency"))), nullable=True),
     channel=replace(named("channel", CHANNEL), nullable=True), status=STATUS,
     lastCheckedAt=field("lastCheckedAt", "datetime", nullable=True), lastError=field("lastError"),
     createdAt=field("createdAt", "datetime"), updatedAt=field("updatedAt", "datetime"),

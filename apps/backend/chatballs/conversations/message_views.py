@@ -25,10 +25,9 @@ class ConversationMessageView(ConversationViewBase):
         return Response(message_history(conversation, request.query_params))
 
     def post(self, request: Request, conversation_id: int) -> Response:
-        return reply_response(send_text_reply(
-            context=request.tenant_context,
-            conversation_id=conversation_id,
-            text=request.data.get("text", ""),
+        return reply_response(send_text_reply(context=request.tenant_context,
+            conversation_id=conversation_id, text=request.data.get("text", ""),
+            reply_to=request.data.get("replyTo"),
             operation_id=request.headers.get("Idempotency-Key"),
             suggestion_id=request.data.get("suggestionId"),
             suggestion_key=request.data.get("operationKey"),

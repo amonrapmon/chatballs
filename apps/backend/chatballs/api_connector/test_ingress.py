@@ -99,6 +99,23 @@ class APIConnectorIngressTests(TestCase):
         self.assertEqual(Message.objects.get().external_id, "provider-10")
         self.assertEqual(ConnectionIdentity.objects.get().external_user_id, "client-1")
 
+    def test_start_stays_plain_text_and_inbound_quote_remains_unsupported(self):
+        self.assertEqual(self.send(self.event()).status_code, 202)
+        event = self.event(event_id="evt-quote", message_id="provider-11", text="/start")
+        event["message"]["reply_to_external_message_id"] = "provider-10"
+        response = self.send(event)
+        self.assertEqual(response.status_code, 422, response.data)
+        self.assertFalse(Message.objects.filter(external_id="provider-11").exists())
+
+        event["message"]["reply_to_external_message_id"] = None
+        response = self.send(event)
+        self.assertEqual(response.status_code, 202, response.data)
+        message = Message.objects.get(external_id="provider-11")
+        self.assertEqual(message.text, "/start")
+        self.assertIsNone(message.reply_to_id)
+        self.assertFalse(message.conversation.messages.filter(author_type=MessageAuthor.AI).exists())
+        self.assertEqual(Message.objects.count(), 2)
+
     def test_provider_profile_update_backfills_guest_without_overwriting_operator(self):
         from chatballs.conversations.models import Contact
 

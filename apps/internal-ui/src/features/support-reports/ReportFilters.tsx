@@ -56,7 +56,7 @@ export function ReportFilters({ filters, directory, groups, change, reset, perio
           setOpen("");
         }} />;
       const hint = key === "platform" ? t("reports.platform_current_hint") : restrictedGroup ? t("reports.controlled_groups_hint") : undefined;
-      return hint ? <span className="report-filter-hint" key={key} title={hint}>{dropdown}</span> : dropdown;
+      return hint ? <span className="report-filter-hint" key={key} data-tip={hint}>{dropdown}</span> : dropdown;
     })}
     <Button variant="secondary" onClick={reset}>{t("reports.reset")}</Button>
   </div>;

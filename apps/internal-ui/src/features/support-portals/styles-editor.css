@@ -93,8 +93,7 @@
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
 }
 
-.portal-editor-save,
-.portal-editor-publish {
+.portal-editor-save {
   height: 32px;
   gap: 7px;
   border-radius: 8px;
@@ -102,7 +101,6 @@
 }
 
 .portal-editor-save { padding: 0 13px; font-weight: 500; }
-.portal-editor-publish { padding: 0 14px; font-weight: 600; }
 
 .portal-editor-error { margin: 10px 20px 0; }
 
@@ -127,19 +125,6 @@
 .portal-editor-title {
   flex: none;
   padding: 18px 22px 10px;
-}
-
-.portal-editor-title > input {
-  width: 100%;
-  padding: 0;
-  border: none;
-  outline: none;
-  background: transparent;
-  color: var(--n-1);
-  font-family: inherit;
-  font-size: 21px;
-  font-weight: 700;
-  letter-spacing: -0.01em;
 }
 
 .portal-editor-slug {
@@ -241,14 +226,20 @@
   max-width: 900px;
   height: 100%;
   padding: 16px 22px;
-  border: 0;
-  outline: 0;
+  border: 1px solid var(--border-input);
+  border-radius: var(--radius-md);
   resize: none;
-  background: transparent;
+  background: var(--surface-card);
   color: var(--n-2);
   font-family: var(--font-mono);
   font-size: 13px;
   line-height: 1.75;
+}
+
+.portal-editor-text textarea:focus {
+  border-color: var(--primary);
+  outline: 1px solid var(--primary-focus);
+  outline-offset: -2px;
 }
 
 .portal-editor-drop {

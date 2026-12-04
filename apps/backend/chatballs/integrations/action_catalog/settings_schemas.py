@@ -38,12 +38,19 @@ ONBOARDING = obj(operationMode=MODE,
         "employeeInvited", "platformConfigured", "firstConversation"))))
 ONBOARDING_INPUT = obj(action=replace(enum(("dismiss", "complete", "restart"), "native.settings.onboarding"), title_key="native.settings.action"))
 COMMUNICATION_FIELDS = {key: field(key, "boolean") for key in ("voiceMessages", "audioCalls", "videoCalls")}
+CALL_QUEUE = obj(
+    groupIds=TypeSpec("array", required=True, items=TypeSpec("integer")),
+    ringSeconds=TypeSpec("integer", required=True),
+    waitSeconds=TypeSpec("integer", required=True),
+)
 COMMUNICATION_INPUT = obj(items=TypeSpec("array", required=True, items=obj(
-    id=TypeSpec("integer", required=True), **COMMUNICATION_FIELDS)))
+    id=TypeSpec("integer", required=True), callQueue=CALL_QUEUE, **COMMUNICATION_FIELDS)))
 COMMUNICATION = obj(items=TypeSpec("array", items=obj(id=TypeSpec("integer"), name=field("connectionName"),
     provider=replace(enum(("MAX", "TELEGRAM", "VK", "WEB", "EMAIL"), "native.report_transport"), title_key="native.settings.provider"),
     isActive=field("isActive", "boolean"), agentName=field("agentName"), supportsCalls=field("supportsCalls", "boolean"),
-    **COMMUNICATION_FIELDS)))
+    queueGroupIds=TypeSpec("array", title_key="native.fields.groupIds", items=TypeSpec("integer")),
+    callQueue=replace(CALL_QUEUE, nullable=True), **COMMUNICATION_FIELDS)),
+    groups=TypeSpec("array", items=obj(id=TypeSpec("integer"), name=field("name"))))
 FILTER = obj(value=field("value"), label=field("label"))
 AUDIT_ITEM = obj(id=TypeSpec("integer"), createdAt=field("createdAt", "datetime"),
     actorId=field("actorId", "integer", nullable=True), actor=field("actor"), actorEmail=field("actorEmail"),
@@ -60,7 +67,7 @@ AUDIT_INPUT = obj(**PAGE_INPUTS, period=replace(enum(("today", "7d", "30d", "90d
     actor=field("actorId"), q=field("search"))
 DEMO_ACCOUNT = obj(fullName=field("fullName"), email=field("email"), role=ROLE, positionTitle=field("positionTitle"),
     groups=field("groups", "array", items=TypeSpec("string")), avatarUrl=field("avatarUrl", nullable=True))
-DEMO = obj(status=replace(enum(("ABSENT", "INSTALLING", "INSTALLED", "REMOVING", "FAILED"), "native.settings.demo_status"), title_key="native.settings.status"),
+DEMO = obj(status=replace(enum(("ABSENT", "INSTALLING", "INSTALLED", "REINSTALLING", "REMOVING", "FAILED"), "native.settings.demo_status"), title_key="native.settings.status"),
     recordsCount=field("recordsCount", "integer"), error=field("error"),
     startedAt=field("startedAt", "datetime", nullable=True), finishedAt=field("finishedAt", "datetime", nullable=True),
     accounts=field("accounts", "array", items=DEMO_ACCOUNT))

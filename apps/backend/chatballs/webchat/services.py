@@ -1,6 +1,8 @@
 import uuid
 
-from chatballs.conversations.ingest import ingest_inbound
+from rest_framework import serializers
+
+from chatballs.conversations.ingest import InvalidInboundReply, ingest_inbound
 from chatballs.conversations.models import (
     Conversation,
     LifecycleState,
@@ -26,22 +28,36 @@ from chatballs.webchat.sessions import (
 )
 
 
-def post_message(session: WebSession, text: str) -> None:
+def message_operation(data) -> uuid.UUID | None:
+    class OperationInput(serializers.Serializer):
+        operationId = serializers.UUIDField(required=False)
+
+    operation = OperationInput(data=data)
+    operation.is_valid(raise_exception=True)
+    return operation.validated_data.get("operationId")
+
+
+def _message_id(session: WebSession, operation_id: uuid.UUID | None) -> str:
+    return f"webchat:{session.pk}:{operation_id.hex}" if operation_id else uuid.uuid4().hex
+
+
+def post_message(session: WebSession, text: str, *, reply_to_id: int | None = None, operation_id: uuid.UUID | None = None) -> None:
     inbound = InboundMessage(
-        external_id=uuid.uuid4().hex,
+        external_id=_message_id(session, operation_id),
         user_id=session.identity.external_user_id,
         chat_id="",
         text=text,
+        reply_to_id=reply_to_id,
         display_name=session.identity.display_name,
     )
-    ingest_inbound(session.connection, inbound)
-    _remember_widget(session)
+    _ingest_from_widget(session, inbound)
 
 
-def post_voice(session: WebSession, *, content: bytes, content_type: str, duration: int) -> None:
+def post_voice(session: WebSession, *, content: bytes, content_type: str, duration: int,
+               reply_to_id: int | None = None, operation_id: uuid.UUID | None = None) -> None:
     """Голосовое из виджета: байты приходят телом запроса, скачивать нечего."""
     inbound = InboundMessage(
-        external_id=uuid.uuid4().hex,
+        external_id=_message_id(session, operation_id),
         user_id=session.identity.external_user_id,
         chat_id="",
         text="",
@@ -49,12 +65,13 @@ def post_voice(session: WebSession, *, content: bytes, content_type: str, durati
         voice_content=content,
         voice_mime=content_type,
         voice_duration=duration,
+        reply_to_id=reply_to_id,
     )
-    ingest_inbound(session.connection, inbound)
-    _remember_widget(session)
+    _ingest_from_widget(session, inbound)
 
 
-def post_file(session: WebSession, *, content: bytes, filename: str, content_type: str, caption: str = "") -> None:
+def post_file(session: WebSession, *, content: bytes, filename: str, content_type: str, caption: str = "",
+              reply_to_id: int | None = None, operation_id: uuid.UUID | None = None) -> None:
     """Файл из виджета: байты приходят телом запроса, подпись — текстом."""
     from chatballs.conversations.transports.base import (
         InboundFile,
@@ -65,15 +82,39 @@ def post_file(session: WebSession, *, content: bytes, filename: str, content_typ
     name = safe_filename(filename)
     mime = content_type or guess_content_type(name)
     inbound = InboundMessage(
-        external_id=uuid.uuid4().hex,
+        external_id=_message_id(session, operation_id),
         user_id=session.identity.external_user_id,
         chat_id="",
         text=caption,
+        reply_to_id=reply_to_id,
         display_name=session.identity.display_name,
         files=(InboundFile(name=name, content_type=mime, size=len(content), content=content, is_image=mime.startswith("image/")),),
     )
-    ingest_inbound(session.connection, inbound)
-    _remember_widget(session)
+    _ingest_from_widget(session, inbound)
+
+
+def _ingest_from_widget(session, inbound, *, remember_widget=True):
+    from rest_framework.exceptions import PermissionDenied, ValidationError
+
+    from chatballs.identity.demo_seed.north_wind.storefront_artifacts import storefront_artifacts
+
+    with storefront_artifacts(session.connection) as current:
+        if not current:
+            raise PermissionDenied()
+        if inbound.text or inbound.voice_content:
+            from chatballs.identity.demo_seed.north_wind.prepared_widget import (
+                activate_prepared_dialogue,
+            )
+
+            activate_prepared_dialogue(session)
+        try:
+            ingest_inbound(session.connection, inbound)
+        except InvalidInboundReply as error:
+            from chatballs.i18n import t
+
+            raise ValidationError({"replyTo": t("conversations.message_not_found")}) from error
+        if remember_widget:
+            _remember_widget(session)
 
 
 def _remember_widget(session: WebSession) -> None:
@@ -118,4 +159,4 @@ def post_contact(session: WebSession, phone: str) -> None:
         display_name=session.identity.display_name,
         phone=phone,
     )
-    ingest_inbound(session.connection, inbound)
+    _ingest_from_widget(session, inbound, remember_widget=False)

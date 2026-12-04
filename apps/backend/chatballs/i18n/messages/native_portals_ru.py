@@ -1,6 +1,16 @@
 """Native portal action labels."""
 
 MESSAGES = {
+    "native.portals.logo.get": "Прочитать логотип портала",
+    "native.portals.logo.post": "Загрузить логотип портала",
+    "native.portals.logo.delete": "Удалить логотип портала",
+    "native.portals.public.logo.get": "Прочитать публичный логотип портала",
+    "native.portals.article.order.post": "Переместить статью",
+    "native.portal_fields.placement": "Позиция вставки",
+    "portals.invalid_visibility": "Выберите видимость в портале",
+    "portals.invalid_article_order": "Укажите другую статью из того же раздела",
+    "native.portal_fields.linkOnly": "Только по ссылке",
+    "native.portal_fields.logoUrl": "Логотип портала",
     "native.portals.get": "Найти порталы",
     "native.portals.post": "Создать портал",
     "native.portals.detail.get": "Прочитать настройки портала",
@@ -60,6 +70,7 @@ MESSAGES = {
     "native.portal_fields.updatedAt": "Изменено",
     "native.portal_fields.categoryCount": "Количество категорий",
     "native.portal_fields.articleCount": "Количество статей",
+    "native.portal_fields.system": "Системный раздел",
     "native.portal_fields.creation": "Создание портала",
     "native.portal_fields.available": "Доступно",
     "native.portal_fields.canCreate": "Можно создать",
