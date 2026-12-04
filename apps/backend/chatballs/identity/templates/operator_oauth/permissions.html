@@ -1,0 +1,16 @@
+{% load operator_oauth_text %}
+<!doctype html>
+<html lang="{{ request.LANGUAGE_CODE|default:'en' }}">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% operator_text 'identity.operator_oauth_connections' %}</title></head>
+<body><main>
+<h1>{% operator_text 'identity.operator_oauth_connections' %}</h1>
+<p>{{ organization.name }}</p>
+<ul>{% for application in applications %}
+<li><form method="post" action="{{ request.path }}">{% csrf_token %}
+{{ application.client__label }}
+<button type="submit" name="application" value="{{ application.client__public_id }}">{% operator_text 'identity.operator_oauth_revoke' %}</button>
+</form></li>
+{% empty %}<li>{% operator_text 'identity.operator_oauth_no_connections' %}</li>{% endfor %}</ul>
+</main></body>
+</html>

@@ -1,3 +1,4 @@
+import { operatorOAuthRu } from "./operator-oauth.ru";
 import { skillsRu } from "./skills.ru";
 import { employeesRu } from "./employees.ru";
 import { externalMessagesRu } from "./external-agent.ru";
@@ -47,6 +48,7 @@ import { transferMessages } from "./transfers.ru";
 import { crmBridgeRu } from "./crm-bridge.ru";
 
 export const ru = {
+  ...operatorOAuthRu,
   ...employeesRu,
   ...externalMessagesRu,
   ...siteEventsRu,

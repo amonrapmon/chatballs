@@ -4,6 +4,7 @@ import os
 from chatballs_backend.settings_base import *
 
 CHATBALLS_RUNTIME_SURFACE = "app"
+CHATBALLS_OPERATOR_OAUTH = env_bool("CHATBALLS_OPERATOR_OAUTH")
 ROOT_URLCONF = "chatballs_backend.urls_app"
 ASGI_APPLICATION = "chatballs_backend.asgi_app.application"
 WSGI_APPLICATION = "chatballs_backend.wsgi_app.application"
