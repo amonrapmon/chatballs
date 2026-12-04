@@ -1,5 +1,6 @@
 """Browser consent / grant management and confidential back-channel token exchange."""
 
+import json
 import re
 import uuid
 from time import time
@@ -8,11 +9,9 @@ from urllib.parse import urlencode
 from django.core import signing
 from django.core.cache import cache
 from django.db import IntegrityError, transaction
-from django.db.models import F
 from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import render
-from django.utils import timezone
-from django.views.decorators.csrf import csrf_exempt, csrf_protect
+from django.views.decorators.csrf import csrf_exempt, csrf_protect, ensure_csrf_cookie
 from django.views.decorators.http import require_http_methods, require_POST
 from oauthlib.common import add_params_to_uri
 from oauthlib.oauth2.rfc6749.errors import OAuth2Error
@@ -22,6 +21,7 @@ from chatballs.identity.models import OrganizationMembership
 from chatballs.identity.operator_oauth.models import OperatorOAuthGrant
 from chatballs.identity.operator_oauth.policy import (
     CONTEXT_AGE,
+    REFRESH_TOKEN,
     SUPPORTED_SCOPES,
     VERIFIER,
     enabled,
@@ -30,12 +30,14 @@ from chatballs.identity.operator_oauth.policy import (
     valid_membership,
 )
 from chatballs.identity.operator_oauth.protocol import OperatorValidator, create_server
+from chatballs.identity.operator_oauth.queries import current_grants
 from chatballs.tenancy.database import tenant_atomic
 from chatballs.tenancy.lookup import organization_by_public_id
 
 AUTH_FIELDS = frozenset({"client_id", "redirect_uri", "response_type", "scope", "state",
                          "code_challenge", "code_challenge_method"})
 TOKEN_FIELDS = frozenset({"grant_type", "code", "redirect_uri", "code_verifier"})
+REFRESH_FIELDS = frozenset({"grant_type", "refresh_token"})
 SIGNING_SALT = "chatballs.operator-oauth.consent.v1"
 AUTH_URI = "https://operator-oauth.invalid/authorize"
 TOKEN_URI = "https://operator-oauth.invalid/token"
@@ -85,18 +87,41 @@ def _exact_values(query, keys):
     return query.dict()
 
 
+def _json(request):
+    return request.headers.get("Accept") == "application/json"
+
+
+def _browser_action(request, keys):
+    if request.GET:
+        raise signing.BadSignature
+    if _json(request):
+        if request.content_type != "application/json" or len(request.body) > 8192:
+            raise signing.BadSignature
+        try:
+            values = json.loads(request.body)
+        except (ValueError, UnicodeDecodeError) as error:
+            raise signing.BadSignature from error
+        if not isinstance(values, dict) or set(values) != keys or not all(isinstance(v, str) for v in values.values()):
+            raise signing.BadSignature
+        return values
+    fields = keys | {"csrfmiddlewaretoken"} if "csrfmiddlewaretoken" in request.POST else keys
+    values = _exact_values(request.POST, fields)
+    if values is None:
+        raise signing.BadSignature
+    return values
+
+
 def _credentials(request, organization):
     if request.method == "GET":
         values = _exact_values(request.GET, AUTH_FIELDS)
-        return values, str(uuid.uuid4()), None
-    if request.GET or _exact_values(request.POST, {"consent", "decision", "csrfmiddlewaretoken"}) is None:
-        raise signing.BadSignature
-    nonce_data = signing.loads(request.POST["consent"], salt=SIGNING_SALT, max_age=CONTEXT_AGE)
+        return values, str(uuid.uuid4()), None, None
+    values = _browser_action(request, {"consent", "decision"})
+    nonce_data = signing.loads(values["consent"], salt=SIGNING_SALT, max_age=CONTEXT_AGE)
     if (nonce_data["session"] != session_fingerprint(request.session.session_key)
             or nonce_data["organization"] != str(organization.public_id)
-            or nonce_data["user"] != request.user.pk or request.POST["decision"] not in {"allow", "deny"}):
+            or nonce_data["user"] != request.user.pk or values["decision"] not in {"allow", "deny"}):
         raise signing.BadSignature
-    return nonce_data["params"], nonce_data["nonce"], nonce_data["revision"]
+    return nonce_data["params"], nonce_data["nonce"], nonce_data["revision"], values["decision"]
 
 
 def _audit(request, organization, client_id, scopes, action):
@@ -107,6 +132,7 @@ def _audit(request, organization, client_id, scopes, action):
     )
 
 
+@ensure_csrf_cookie
 @csrf_protect
 @require_http_methods(["GET", "POST"])
 def authorize(request, organization_id):
@@ -116,7 +142,7 @@ def authorize(request, organization_id):
         if member is None or not valid_login_data(member, request.session, fresh=True):
             return _protect(render(request, "operator_oauth/consent.html", {"login_required": True}, status=401))
         try:
-            values, nonce, revision = _credentials(request, organization)
+            values, nonce, revision, decision = _credentials(request, organization)
             if not values or any(len(value) > 512 for value in values.values()):
                 raise ValueError
             uri = AUTH_URI + "?" + urlencode(values)
@@ -137,6 +163,11 @@ def authorize(request, organization_id):
                  "session": session_fingerprint(request.session.session_key)},
                 salt=SIGNING_SALT,
             )
+            if _json(request):
+                return _protect(JsonResponse({
+                    "application": client.label, "organization": organization.name, "scopes": scopes,
+                    "consent": consent, "callback": values["redirect_uri"],
+                }), browser_form=True)
             return _protect(render(request, "operator_oauth/consent.html", {
                 "application": client, "organization": organization, "scopes": scopes,
                 "consent": consent, "callback": values["redirect_uri"],
@@ -144,7 +175,7 @@ def authorize(request, organization_id):
 
         if not cache.add(f"operator-oauth-consent:{nonce}", 1, timeout=CONTEXT_AGE):
             return _protect(HttpResponse(status=400))
-        if request.POST["decision"] == "deny":
+        if decision == "deny":
             location = add_params_to_uri(values["redirect_uri"], [("error", "access_denied"), ("state", values["state"])])
             return _continue(request, location)
         try:
@@ -160,6 +191,8 @@ def authorize(request, organization_id):
 
 def _continue(request, location):
     # Keep form-action 'self'. The explicit top-level link is not a form redirect.
+    if _json(request):
+        return _protect(JsonResponse({"callback": location}))
     return _protect(render(request, "operator_oauth/continue.html", {"callback": location}))
 
 
@@ -172,10 +205,18 @@ def exchange(request, organization_id):
         return _protect(JsonResponse({"error": "invalid_request"}, status=400))
     if _rate_limited(request, organization):
         return _protect(JsonResponse({"error": "temporarily_unavailable"}, status=429, headers={"Retry-After": "60"}))
-    values = _exact_values(request.POST, TOKEN_FIELDS)
-    if (not values or any(len(value) > 512 for value in values.values())
-            or not re.fullmatch(r"[a-zA-Z0-9]{30}", values["code"])
-            or not VERIFIER.fullmatch(values["code_verifier"])):
+    grant_type = request.POST.get("grant_type")
+    if grant_type == "authorization_code":
+        values = _exact_values(request.POST, TOKEN_FIELDS)
+        valid = (values and len(values["redirect_uri"]) <= 512
+                 and re.fullmatch(r"[a-zA-Z0-9]{30}", values["code"])
+                 and VERIFIER.fullmatch(values["code_verifier"]))
+    elif grant_type == "refresh_token":
+        values = _exact_values(request.POST, REFRESH_FIELDS)
+        valid = values and REFRESH_TOKEN.fullmatch(values["refresh_token"])
+    else:
+        return _protect(JsonResponse({"error": "unsupported_grant_type"}, status=400))
+    if not valid:
         return _protect(JsonResponse({"error": "invalid_request"}, status=400))
     with tenant_atomic(organization.pk):
         server = create_server(OperatorValidator(organization.pk))
@@ -199,14 +240,28 @@ def permissions(request, organization_id):
         )
         if request.method == "POST":
             try:
-                public_id = uuid.UUID(request.POST.get("application", ""))
-            except ValueError:
+                values = _browser_action(request, {"application"})
+                public_id = uuid.UUID(values["application"])
+            except (signing.BadSignature, ValueError):
                 return _protect(HttpResponse(status=400))
             grants.filter(client__public_id=public_id).update(revoked=True)
             _audit(request, organization, public_id, [], "revoked")
+            if _json(request):
+                return _protect(JsonResponse({}))
             return _protect(HttpResponse(status=303, headers={"Location": request.path}))
-        applications = (grants.filter(token_expires_at__gt=timezone.now(), client_revision=F("client__revision"))
-                        .values("client__public_id", "client__label").order_by("client__label").distinct())
+        applications = {}
+        for grant in current_grants(organization.pk, membership=member):
+            public = str(grant.client.public_id)
+            if public not in applications:
+                applications[public] = {
+                    "client__public_id": public, "client__label": grant.client.label,
+                    "authorizedAt": grant.authorized_at.isoformat() if grant.authorized_at else None,
+                }
+        if _json(request):
+            return _protect(JsonResponse({"items": [
+                {"id": item["client__public_id"], "label": item["client__label"], "authorizedAt": item["authorizedAt"]}
+                for item in applications.values()
+            ]}))
         return _protect(render(request, "operator_oauth/permissions.html", {
-            "organization": organization, "applications": applications,
+            "organization": organization, "applications": applications.values(),
         }), browser_form=True)

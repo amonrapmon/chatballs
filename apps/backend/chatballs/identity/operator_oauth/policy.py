@@ -6,8 +6,9 @@ from urllib.parse import urlsplit
 
 from django.conf import settings
 from django.contrib.auth import HASH_SESSION_KEY, SESSION_KEY
-from django.contrib.sessions.backends.db import SessionStore
+from django.contrib.sessions.models import Session
 from django.core.exceptions import ValidationError
+from django.utils import timezone
 from django.utils.crypto import constant_time_compare, salted_hmac
 
 from chatballs.identity.crypto import decrypt_secret
@@ -17,6 +18,9 @@ LOGIN_AUTH_KEY = "identity_operator_login"
 CONTEXT_AGE = 600
 CODE_TTL = 60
 ACCESS_TTL = 300
+AUTHORIZATION_TTL = 12 * 60 * 60
+REFRESH_IDLE_TTL = 30 * 60
+MAX_ROTATIONS = 256
 READ = "conversations:read"
 SEND = "messages:send"
 REALTIME = "conversations:realtime"
@@ -27,6 +31,7 @@ ROUTE_SCOPES = {
     ("conversation-messages", "POST"): SEND,
 }
 TOKEN = re.compile(r"cbop_[a-zA-Z0-9]{48}")
+REFRESH_TOKEN = re.compile(r"cbopr_[a-zA-Z0-9]{64}")
 VERIFIER = re.compile(r"[A-Za-z0-9._~-]{43,128}")
 CHALLENGE = re.compile(r"[A-Za-z0-9_-]{43}")
 STATE = re.compile(r"[A-Za-z0-9._~-]{32,128}")
@@ -110,10 +115,11 @@ def valid_login_data(membership, data, *, fresh=False):
     )
 
 
-def grant_valid(grant):
+def live_session_expiry(grant, *, now=None):
+    now = now or timezone.now()
     client = grant.client
     member = grant.membership
-    return (
+    if not (
         not grant.revoked
         and client.enabled
         and grant.organization_id == client.organization_id == member.organization_id
@@ -122,10 +128,14 @@ def grant_valid(grant):
         and set(grant.scopes).issubset(client.scopes)
         and valid_membership(member, grant.scopes)
         and bool(grant.session_reference)
-        and _valid_source_session(member, grant.session_reference)
-    )
+        and (grant.authorization_expires_at is None or grant.authorization_expires_at > now)
+        and (grant.idle_expires_at is None or grant.idle_expires_at > now)
+    ):
+        return None
+    key = decrypt_secret(grant.session_reference)
+    session = Session.objects.filter(session_key=key, expire_date__gt=now).first() if key else None
+    return session.expire_date if session and valid_login_data(member, session.get_decoded()) else None
 
 
-def _valid_source_session(member, encrypted_reference):
-    session_key = decrypt_secret(encrypted_reference)
-    return bool(session_key) and valid_login_data(member, SessionStore(session_key=session_key).load())
+def grant_valid(grant):
+    return live_session_expiry(grant) is not None

@@ -101,4 +101,6 @@ MESSAGES = {
     "identity.operator_oauth_read": "Read conversations you can already see",
     "identity.operator_oauth_send": "Send messages as you where you can reply",
     "identity.operator_oauth_realtime": "Receive conversation change notifications",
+    "identity.operator_oauth_invalid": "Check the application settings and try again.",
+    "identity.operator_oauth_conflict": "These settings changed. Reload the page before trying again.",
 }

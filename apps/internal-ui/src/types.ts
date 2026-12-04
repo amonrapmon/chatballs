@@ -45,6 +45,7 @@ export type AuthenticatedUser = {
   // Когда последний раз принимался код аутентификатора (кадр P1).
   totpLastUsedAt: string | null;
   deliveryMode: DeliveryMode;
+  operatorOAuthEnabled?: boolean;
   // Администратор установки: разделы «Платформа» и «Хранилище файлов» — его,
   // это свойства инсталляции, а не организации.
   isInstanceAdmin: boolean;

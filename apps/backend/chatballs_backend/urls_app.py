@@ -23,6 +23,8 @@ urlpatterns = [
     path("api/v1/demo-local/shop/<slug:operation>/", DemoLocalReadView.as_view(), name="demo-local-shop"),
     path("api/v1/demo-local/storefront/<slug:operation>/", DemoStorefrontView.as_view(), name="demo-local-storefront"),
     path("api/v1/external-agent/", include("chatballs.ai.external_agents.urls")),
+    path("api/v1/organizations/<uuid:organization_public_id>/settings/operator-oauth/",
+         include("chatballs.identity.operator_oauth.management_urls")),
     path("api/v1/organizations/<uuid:organization_public_id>/settings/external-execution/",
          include("chatballs.ai.external_agents.config_urls")),
     path("api/v1/scenario-triggers/<uuid:public_id>/", ScenarioTriggerView.as_view(), name="scenario-trigger"),

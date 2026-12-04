@@ -92,6 +92,17 @@ class DelegatedEventsConsumer(ConversationEventsConsumer):
             await self.close(code=NOT_A_MEMBER_CLOSE)
         return False
 
+    async def receive(self, text_data=None, bytes_data=None, **kwargs):
+        if bytes_data is not None or (text_data is not None and len(text_data) > 1024):
+            self.closed = True
+            await self.close(code=1009)
+            return
+        try:
+            await super().receive(text_data=text_data, bytes_data=bytes_data, **kwargs)
+        except ValueError:
+            self.closed = True
+            await self.close(code=1007)
+
     async def receive_json(self, content, **kwargs):
         if not isinstance(content, dict) or not await self._ensure_live():
             return

@@ -102,10 +102,21 @@ class OperatorOAuthFlowMixin:
             HTTP_AUTHORIZATION=f"Basic {authorization}", secure=True,
         )
 
+    def refresh(self, refresh_token, *, secret=None, **changes):
+        authorization = base64.b64encode(
+            f"{self.operator_app.public_id}:{secret or self.secret}".encode(),
+        ).decode()
+        body = {"grant_type": "refresh_token", "refresh_token": refresh_token, **changes}
+        return self.partner.post(
+            self.exchange_url, urlencode(body), content_type="application/x-www-form-urlencoded",
+            HTTP_AUTHORIZATION=f"Basic {authorization}", secure=True,
+        )
+
+
     def access_token(self, params=None):
         response = self.token(self.code(params))
         self.assertEqual(response.status_code, 200, response.content)
-        self.assertNotIn("refresh_token", response.json())
+        self.assertTrue(response.json()["refresh_token"].startswith("cbopr_"))
         return response.json()["access_token"]
 
     def list(self, token, organization=None):

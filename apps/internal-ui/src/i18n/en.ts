@@ -1,3 +1,4 @@
+import { operatorOAuthEn } from "./operator-oauth.en";
 import { skillsEn } from "./skills.en";
 import { employeesEn } from "./employees.en";
 import { externalMessagesEn } from "./external-agent.en";
@@ -46,6 +47,7 @@ import { transferMessages } from "./transfers.en";
 import { crmBridgeEn } from "./crm-bridge.en";
 
 export const en: Record<MessageKey, Message> = {
+  ...operatorOAuthEn,
   ...employeesEn,
   ...externalMessagesEn,
   ...siteEventsEn,

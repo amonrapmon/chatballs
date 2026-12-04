@@ -101,4 +101,6 @@ MESSAGES = {
     "identity.operator_oauth_read": "Читать диалоги, которые вам доступны",
     "identity.operator_oauth_send": "Отправлять сообщения от вашего имени там, где вы можете отвечать",
     "identity.operator_oauth_realtime": "Получать уведомления об изменениях диалогов",
+    "identity.operator_oauth_invalid": "Проверьте настройки приложения и попробуйте снова.",
+    "identity.operator_oauth_conflict": "Настройки изменились. Обновите страницу перед повторной попыткой.",
 }

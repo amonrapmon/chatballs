@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Experimental Chatballs delegated Operator API
-  version: 1.0.0-draft
+  version: 1.1.0-draft
   description: Operator App only; disabled by default. Existing operator response shapes and policy are unchanged.
 paths:
   /api/v1/operator-oauth/{organization}/authorize/:
@@ -18,7 +18,20 @@ paths:
         - { name: code_challenge, in: query, required: true, schema: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' } }
         - { name: code_challenge_method, in: query, required: true, schema: { const: S256 } }
       responses:
-        '200': { description: Consent HTML (no-store), content: { text/html: { schema: { type: string } } } }
+        '200':
+          description: Consent preview (no-store). The native app explicitly requests JSON.
+          content:
+            text/html: { schema: { type: string } }
+            application/json:
+              schema:
+                type: object
+                required: [application, organization, consent, scopes, callback]
+                properties:
+                  application: { type: string }
+                  organization: { type: string }
+                  consent: { type: string }
+                  scopes: { type: array, items: { $ref: '#/components/schemas/Scope' } }
+                  callback: { type: string, format: uri }
         '400': { description: 'Invalid authorization input, no automatic redirect' }
         '401': { description: Native login or fresh TOTP-backed login required }
         '403': { description: Current membership or scopes do not permit authorization }
@@ -38,8 +51,16 @@ paths:
                 consent: { type: string }
                 csrfmiddlewaretoken: { type: string }
                 decision: { enum: [allow, deny] }
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [consent, decision]
+              properties:
+                consent: { type: string }
+                decision: { enum: [allow, deny] }
       responses:
-        '200': { description: 'Explicit return link with code and state, or access_denied and state' }
+        '200': { description: 'Explicit return link (HTML or JSON), never an automatic redirect' }
         '400': { description: 'Expired, replayed or invalid form' }
         '401': { description: Authentication required }
         '403': { description: Authorization or CSRF denied }
@@ -47,21 +68,28 @@ paths:
     parameters: [{ $ref: '#/components/parameters/Organization' }]
     post:
       operationId: operatorTokenExchange
-      description: Confidential server-to-server only. No cookies, Origin, refresh, scope override or URL credentials.
+      description: Confidential server-to-server only. No cookies, Origin, scope override or URL credentials. Every successful refresh atomically rotates both credentials and invalidates the previous access token.
       security: [{ clientBasic: [] }]
       requestBody:
         required: true
         content:
           application/x-www-form-urlencoded:
             schema:
-              type: object
-              additionalProperties: false
-              required: [grant_type, code, redirect_uri, code_verifier]
-              properties:
-                grant_type: { const: authorization_code }
-                code: { type: string }
-                redirect_uri: { type: string, format: uri }
-                code_verifier: { type: string, pattern: '^[A-Za-z0-9._~-]{43,128}$' }
+              oneOf:
+                - type: object
+                  additionalProperties: false
+                  required: [grant_type, code, redirect_uri, code_verifier]
+                  properties:
+                    grant_type: { const: authorization_code }
+                    code: { type: string }
+                    redirect_uri: { type: string, format: uri }
+                    code_verifier: { type: string, pattern: '^[A-Za-z0-9._~-]{43,128}$' }
+                - type: object
+                  additionalProperties: false
+                  required: [grant_type, refresh_token]
+                  properties:
+                    grant_type: { const: refresh_token }
+                    refresh_token: { type: string, pattern: '^cbopr_[A-Za-z0-9]{64}$' }
       responses:
         '200':
           description: A short-lived token (no-store)
@@ -69,10 +97,11 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [access_token, expires_in, token_type, scope]
+                required: [access_token, refresh_token, expires_in, token_type, scope]
                 properties:
                   access_token: { type: string }
-                  expires_in: { const: 300 }
+                  refresh_token: { type: string }
+                  expires_in: { type: integer, minimum: 0, maximum: 300 }
                   token_type: { enum: [Bearer] }
                   scope: { type: string }
         '400': { description: Invalid request or grant }
@@ -85,7 +114,7 @@ paths:
       operationId: activeOperatorConnections
       description: List the logged-in operator's own active application connections.
       responses:
-        '200': { description: Connections HTML }
+        '200': { description: Connections HTML or JSON list for the native profile }
         '404': { description: Unavailable or no native session }
     post:
       operationId: revokeOperatorConnection
@@ -100,8 +129,79 @@ paths:
                 application: { type: string, format: uuid }
                 csrfmiddlewaretoken: { type: string }
       responses:
-        '303': { description: Redirect to the connections page }
+        '200': { description: Revoked (JSON) }
+        '303': { description: Redirect to the connections page (HTML) }
         '403': { description: CSRF denied }
+  /api/v1/organizations/{organization}/settings/operator-oauth/:
+    parameters: [{ $ref: '#/components/parameters/Organization' }]
+    get:
+      operationId: operatorListApplications
+      security: [{ nativeSession: [] }]
+      responses:
+        '200': { description: Up to 200 scoped applications without secrets }
+        '404': { description: Unavailable or not an organization manager }
+    post:
+      operationId: operatorRegisterApplication
+      security: [{ nativeSession: [] }]
+      parameters: [{ $ref: '#/components/parameters/Csrf' }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/ApplicationConfig' } } }
+      responses:
+        '201': { description: Created and shares a one-time client secret (no-store) }
+        '400': { description: Invalid configuration }
+        '403': { description: CSRF rejected }
+        '404': { description: Unavailable or not an organization manager }
+  /api/v1/organizations/{organization}/settings/operator-oauth/{client}/:
+    parameters: [{ $ref: '#/components/parameters/Organization' }, { $ref: '#/components/parameters/Client' }]
+    patch:
+      operationId: operatorUpdateApplication
+      description: Requires the current revision; a committed change ends existing authorizations.
+      security: [{ nativeSession: [] }]
+      parameters: [{ $ref: '#/components/parameters/Csrf' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - { $ref: '#/components/schemas/ApplicationConfig' }
+                - { $ref: '#/components/schemas/Revision' }
+      responses:
+        '200': { description: Updated config without secret }
+        '409': { description: Stale revision }
+  /api/v1/organizations/{organization}/settings/operator-oauth/{client}/rotate/:
+    parameters: [{ $ref: '#/components/parameters/Organization' }, { $ref: '#/components/parameters/Client' }]
+    post:
+      operationId: operatorRotateApplicationSecret
+      security: [{ nativeSession: [] }]
+      parameters: [{ $ref: '#/components/parameters/Csrf' }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/Revision' } } }
+      responses:
+        '200': { description: Newly issued one-time secret (no-store); old secret and families stop working }
+        '409': { description: Stale revision }
+  /api/v1/organizations/{organization}/settings/operator-oauth/{client}/grants/:
+    parameters: [{ $ref: '#/components/parameters/Organization' }, { $ref: '#/components/parameters/Client' }]
+    get:
+      operationId: operatorListApplicationGrants
+      security: [{ nativeSession: [] }]
+      responses:
+        '200': { description: Up to 100 active families and operator names without credentials }
+        '404': { description: Unavailable or not an organization manager }
+  /api/v1/organizations/{organization}/settings/operator-oauth/{client}/grants/{grant}/revoke/:
+    parameters:
+      - { $ref: '#/components/parameters/Organization' }
+      - { $ref: '#/components/parameters/Client' }
+      - { name: grant, in: path, required: true, schema: { type: integer, minimum: 1 } }
+    post:
+      operationId: operatorRevokeApplicationGrant
+      security: [{ nativeSession: [] }]
+      parameters: [{ $ref: '#/components/parameters/Csrf' }]
+      responses:
+        '200': { description: Revoked }
+        '404': { description: Not found or denied }
   /api/v1/organizations/{organization}/conversations/:
     parameters: [{ $ref: '#/components/parameters/Organization' }]
     get:
@@ -157,6 +257,24 @@ components:
       in: path
       required: true
       schema: { type: string, format: uuid }
+    Client: { name: client, in: path, required: true, schema: { type: string, format: uuid } }
+    Csrf: { name: X-CSRFToken, in: header, required: true, schema: { type: string } }
+  schemas:
+    Scope: { enum: ['conversations:read', 'messages:send', 'conversations:realtime'] }
+    Revision:
+      type: object
+      required: [revision]
+      properties:
+        revision: { type: integer, minimum: 1 }
+    ApplicationConfig:
+      type: object
+      required: [label, redirectUris, scopes, enabled]
+      properties:
+        label: { type: string, maxLength: 100 }
+        redirectUris: { type: array, minItems: 1, maxItems: 10, items: { type: string, format: uri } }
+        scopes: { type: array, minItems: 1, items: { $ref: '#/components/schemas/Scope' } }
+        enabled: { type: boolean }
   securitySchemes:
+    nativeSession: { type: apiKey, in: cookie, name: __Host-chatballs-app-session }
     clientBasic: { type: http, scheme: basic }
     operatorBearer: { type: http, scheme: bearer }

@@ -64,12 +64,34 @@ class OperatorOAuthRuntimeTests(OperatorOAuthFlowMixin, TransactionTestCase):
         issued = next(r.json()["access_token"] for r in results if r.status_code == 200)
         self.assertEqual(self.list(issued).status_code, 404)
 
+    def test_parallel_refresh_revokes_entire_family_on_confirmed_replay(self):
+        self.native_login()
+        original = self.token(self.code()).json()
+        rendezvous = Barrier(2, timeout=5)
+
+        def exchange():
+            close_old_connections()
+            try:
+                rendezvous.wait()
+                return self.refresh(original["refresh_token"])
+            finally:
+                connection.close()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            jobs = [pool.submit(exchange) for _ in range(2)]
+            results = [job.result(timeout=12) for job in jobs]
+        self.assertEqual(sorted(r.status_code for r in results), [200, 400])
+        winner = next(r.json() for r in results if r.status_code == 200)
+        self.assertEqual(self.list(winner["access_token"]).status_code, 404)
+        self.assertEqual(self.refresh(winner["refresh_token"]).status_code, 400)
+
     def test_backend_realtime_watch_scope_and_idle_revocation(self):
         self.operator_app.scopes = [READ, REALTIME]
         self.operator_app.save(update_fields=["scopes"])
         self.native_login()
         read_only = self.access_token(self.params | {"scope": READ})
-        scoped = self.access_token(self.params | {"scope": f"{READ} {REALTIME}"})
+        issued = self.token(self.code(self.params | {"scope": f"{READ} {REALTIME}"})).json()
+        scoped = issued["access_token"]
         csrf = self.csrf()
 
         async def socket(token, organization, *, browser_origin=False, plaintext=False):
@@ -89,6 +111,11 @@ class OperatorOAuthRuntimeTests(OperatorOAuthFlowMixin, TransactionTestCase):
                 communicator, connected = await socket(token, org, **params)
                 self.assertFalse(connected[0])
                 await communicator.disconnect()
+            bounded, connected = await socket(scoped, self.organization)
+            self.assertTrue(connected[0])
+            await bounded.send_to(bytes_data=b"x")
+            self.assertEqual((await bounded.receive_output(timeout=2))["code"], 1009)
+            await bounded.disconnect()
             client, connected = await socket(scoped, self.organization)
             self.assertTrue(connected[0])
             await client.send_json_to({"type": "watch", "conversationId": self.foreign_conversation.pk})
@@ -100,6 +127,14 @@ class OperatorOAuthRuntimeTests(OperatorOAuthFlowMixin, TransactionTestCase):
             )
             events = [await client.receive_json_from(), await client.receive_json_from()]
             self.assertEqual({e["type"] for e in events}, {"conversation.changed", "inbox.changed"})
+            replacement = (await database_sync_to_async(self.refresh)(issued["refresh_token"])).json()
+            self.assertEqual((await client.receive_output(timeout=2))["code"], 4403)
+            await client.disconnect()
+            client, connected = await socket(replacement["access_token"], self.organization)
+            self.assertTrue(connected[0])
+            await client.send_json_to({"type": "watch", "conversationId": self.conversation.pk})
+            self.assertEqual((await client.receive_json_from())["type"], "watching")
+            self.assertEqual((await database_sync_to_async(self.list)(replacement["access_token"])).status_code, 200)
             res = await database_sync_to_async(self.browser.post)(
                 reverse("operator-oauth-connections", args=[self.organization.public_id]),
                 {"application": str(self.operator_app.public_id)}, secure=True,
@@ -108,7 +143,7 @@ class OperatorOAuthRuntimeTests(OperatorOAuthFlowMixin, TransactionTestCase):
             self.assertEqual(res.status_code, 303)
             self.assertEqual((await client.receive_output(timeout=2))["code"], 4403)
             await client.disconnect()
-            rejected, connected = await socket(scoped, self.organization)
+            rejected, connected = await socket(replacement["access_token"], self.organization)
             self.assertFalse(connected[0])
             await rejected.disconnect()
 
