@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Experimental Chatballs delegated Operator API
-  version: 1.1.0-draft
+  version: 1.2.0-draft
   description: Operator App only; disabled by default. Existing operator response shapes and policy are unchanged.
 paths:
   /api/v1/operator-oauth/{organization}/authorize/:
@@ -64,6 +64,30 @@ paths:
         '400': { description: 'Expired, replayed or invalid form' }
         '401': { description: Authentication required }
         '403': { description: Authorization or CSRF denied }
+  /api/v1/operator-oauth/{organization}/configuration/:
+    parameters: [{ $ref: '#/components/parameters/Organization' }]
+    get:
+      operationId: operatorClientConfiguration
+      description: Confidential compatibility check. Enabled client and TLS required; no cookies, Origin or query. Does not issue or verify operator grants.
+      security: [{ clientBasic: [] }]
+      responses:
+        '200':
+          description: The authenticated application's enabled contract and registration (no-store)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [protocol, organization_id, client_id, redirect_uris, scopes]
+                properties:
+                  protocol: { const: operator-oauth/1.2 }
+                  organization_id: { type: string, format: uuid }
+                  client_id: { type: string, format: uuid }
+                  redirect_uris: { type: array, items: { type: string, format: uri } }
+                  scopes: { type: array, items: { $ref: '#/components/schemas/Scope' } }
+        '400': { description: Invalid request }
+        '401': { description: Invalid client }
+        '404': { description: Unavailable }
+        '429': { description: Peer rate limit }
   /api/v1/operator-oauth/{organization}/token/:
     parameters: [{ $ref: '#/components/parameters/Organization' }]
     post:
@@ -97,13 +121,23 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [access_token, refresh_token, expires_in, token_type, scope]
+                required: [access_token, refresh_token, expires_in, token_type, scope, operator]
                 properties:
                   access_token: { type: string }
                   refresh_token: { type: string }
                   expires_in: { type: integer, minimum: 0, maximum: 300 }
                   token_type: { enum: [Bearer] }
                   scope: { type: string }
+                  operator:
+                    description: Verified principal of this authorization from the confidential HTTPS response; not an ID token. Compare all fields against a trusted server-side binding on exchange and refresh.
+                    type: object
+                    additionalProperties: false
+                    required: [organization_id, client_id, user_id, membership_id]
+                    properties:
+                      organization_id: { type: string, format: uuid }
+                      client_id: { type: string, format: uuid }
+                      user_id: { type: string, pattern: '^[1-9][0-9]*$' }
+                      membership_id: { type: string, pattern: '^[1-9][0-9]*$' }
         '400': { description: Invalid request or grant }
         '401': { description: Invalid client }
         '429': { description: Peer rate limit }

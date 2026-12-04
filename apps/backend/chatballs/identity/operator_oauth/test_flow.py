@@ -132,6 +132,43 @@ class OperatorOAuthFlowMixin:
 
 @override_settings(CHATBALLS_OPERATOR_OAUTH=True, CHATBALLS_RUNTIME_SURFACE="app")
 class OperatorOAuthFlowTests(OperatorOAuthFlowMixin, DomainEventTestBase):
+    def test_configuration_requires_confidential_client(self):
+        url = reverse("operator-oauth-configuration", args=[self.organization.public_id])
+        denied = self.partner.get(url, secure=True)
+        self.assertEqual(denied.status_code, 401)
+        authorization = base64.b64encode(f"{self.operator_app.public_id}:{self.secret}".encode()).decode()
+        config = self.partner.get(url, secure=True, HTTP_AUTHORIZATION=f"Basic {authorization}")
+        self.assertEqual(config.status_code, 200)
+        self.assertEqual(config["Cache-Control"], "no-store")
+        self.assertEqual(config.json(), {
+            "protocol": "operator-oauth/1.2", "organization_id": str(self.organization.public_id),
+            "client_id": str(self.operator_app.public_id), "redirect_uris": [CALLBACK],
+            "scopes": [READ, SEND],
+        })
+        foreign_url = reverse("operator-oauth-configuration", args=[self.foreign.public_id])
+        self.assertEqual(self.partner.get(foreign_url, secure=True,
+                                         HTTP_AUTHORIZATION=f"Basic {authorization}").status_code, 401)
+
+    def test_confidential_exchange_and_refresh_return_same_verified_principal(self):
+        self.native_login()
+        issued = self.token(self.code())
+        self.assertEqual(issued.status_code, 200)
+        membership = OperatorOAuthGrant.objects.get(client=self.operator_app).membership
+        expected = {
+            "organization_id": str(self.organization.public_id),
+            "client_id": str(self.operator_app.public_id),
+            "user_id": str(self.user.pk),
+            "membership_id": str(membership.pk),
+        }
+        self.assertEqual(issued.json()["operator"], expected)
+        self.assertEqual(issued["Cache-Control"], "no-store")
+        refreshed = self.refresh(issued.json()["refresh_token"])
+        self.assertEqual(refreshed.status_code, 200)
+        self.assertEqual(refreshed.json()["operator"], expected)
+        denied = self.refresh(refreshed.json()["refresh_token"], secret=get_random_string(48))
+        self.assertEqual(denied.status_code, 401)
+        self.assertNotIn("operator", denied.json())
+
     def test_native_session_to_real_scoped_author_and_audit(self):
         self.native_login()
         token = self.access_token()

@@ -4,6 +4,7 @@ import json
 import re
 import uuid
 from time import time
+from types import SimpleNamespace
 from urllib.parse import urlencode
 
 from django.core import signing
@@ -196,6 +197,27 @@ def _continue(request, location):
     return _protect(render(request, "operator_oauth/continue.html", {"callback": location}))
 
 
+@require_http_methods(["GET"])
+def configuration(request, organization_id):
+    organization = _organization(request, organization_id)
+    if request.GET or request.COOKIES or request.headers.get("Origin"):
+        return _protect(JsonResponse({"error": "invalid_request"}, status=400))
+    if _rate_limited(request, organization):
+        return _protect(JsonResponse({"error": "temporarily_unavailable"}, status=429, headers={"Retry-After": "60"}))
+    with tenant_atomic(organization.pk):
+        credentials = SimpleNamespace(headers={"Authorization": request.headers.get("Authorization", "")})
+        if not OperatorValidator(organization.pk).authenticate_client(credentials):
+            return _protect(JsonResponse({"error": "invalid_client"}, status=401))
+        client = credentials.client
+        return _protect(JsonResponse({
+            "protocol": "operator-oauth/1.2",
+            "organization_id": str(organization.public_id),
+            "client_id": str(client.public_id),
+            "redirect_uris": client.redirect_uris,
+            "scopes": client.scopes,
+        }))
+
+
 @csrf_exempt
 @require_POST
 def exchange(request, organization_id):
@@ -219,11 +241,22 @@ def exchange(request, organization_id):
     if not valid:
         return _protect(JsonResponse({"error": "invalid_request"}, status=400))
     with tenant_atomic(organization.pk):
-        server = create_server(OperatorValidator(organization.pk))
+        validator = OperatorValidator(organization.pk)
+        server = create_server(validator)
         headers, body, status = server.create_token_response(
             TOKEN_URI, http_method="POST", body=urlencode(values),
             headers={"Authorization": request.headers.get("Authorization", "")},
         )
+        if status == 200:
+            grant = validator.receipt
+            payload = json.loads(body)
+            payload["operator"] = {
+                "organization_id": str(organization.public_id),
+                "client_id": str(grant.client.public_id),
+                "user_id": str(grant.membership.user_id),
+                "membership_id": str(grant.membership_id),
+            }
+            body = json.dumps(payload)
         return _protect(HttpResponse(body, status=status, headers=headers))
 
 

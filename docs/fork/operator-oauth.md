@@ -117,3 +117,20 @@ Chromium, 1440×900 and 390×844, native Russian/English and light/dark:
 [employee connections](operator-oauth-evidence/lifecycle/connections-desktop-light.png).
 
 The browser smoke used a real local Operator App and two role-specific native sessions, not mocked API responses. It covered administrator creation, one-time secret rotation, disablement, employee denial, consent and employee revoke. The separate real HTTPS/WSS smoke covered refresh, closing the retired socket, fresh watch acknowledgement, REST reconciliation, actual native author and post-revoke denial.
+
+### Verified principal in the confidential response
+
+A successful code exchange and every successful refresh include `operator` with
+`organization_id`, `client_id`, `user_id`, and `membership_id`. These values
+come from the authenticated grant, not the browser callback or request body.
+The numeric identifiers are decimal strings, local to the configured Chatballs
+installation. Compare all four with a previously approved mapping for that
+installation over verified TLS. Never infer a mapping from a matching email,
+name, or phone. The field is not an OIDC ID token and must not be used as one.
+This adds no scopes or migrations. A client requiring this contract
+must refuse a token response that lacks it rather than falling back.
+
+To check compatibility without obtaining a grant, the confidential client can
+GET `/api/v1/operator-oauth/{organization}/configuration/` with the same Basic
+credentials. The response exposes only its registration and the protocol version
+(no operator information); verify the intended exact callback and required scopes.
