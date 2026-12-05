@@ -23,6 +23,7 @@ from chatballs.identity.auth.totp_utils import (
     accept_totp_code,
 )
 from chatballs.identity.models import AuditResult, HumanUser
+from chatballs.identity.operator_oauth.policy import mark_native_login
 from chatballs.identity.sessions import remember_device
 
 
@@ -127,6 +128,7 @@ class TotpVerifyView(APIView):
         # проставил accept_totp_code вместе с номером интервала.
         _drop_challenge(request)
         login(request, user)
+        mark_native_login(request, totp=True)
         remember_device(request)
         record_audit_event(
             action="identity.login_succeeded",

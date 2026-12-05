@@ -1,3 +1,4 @@
+import { ApplicationsSettings } from "../operator-oauth/ApplicationsSettings";
 import { canManagePlatform, hasCapability } from "../../auth/access";
 import { ParticipantLimitCard } from "./ParticipantLimitCard";
 import { RatingSettingsCard } from "../ratings/RatingSettingsCard";
@@ -28,6 +29,7 @@ export function SettingsSectionBody({ section, user, onUserUpdated, reload, grou
   onTemplatesChanged: () => void;
   openJournal: () => void;
 }): ReactNode {
+  if (section === "operatorOAuth") return <ApplicationsSettings key={user.organizationPublicId} organization={user.organizationPublicId} />;
   if (section === "organization") return <OrganizationSection user={user} onUserUpdated={onUserUpdated} />;
   if (section === "external") return <ExternalAgentSettings key={user.organizationPublicId} organization={user.organizationPublicId} />;
   if (section === "groups") return <GroupsSettingsCard groups={groups} reload={reload} />;

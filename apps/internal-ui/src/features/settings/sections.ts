@@ -18,6 +18,7 @@ export type SettingsSectionKey =
   | "quality"
   | "communication"
   | "external"
+  | "operatorOAuth"
   | "storage"
   | "platform"
   | "demo";
@@ -107,6 +108,13 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     lead: "",
   },
   {
+    key: "operatorOAuth",
+    label: t("operatorOAuth.section"),
+    icon: "server",
+    heading: t("operatorOAuth.section"),
+    lead: t("operatorOAuth.lead"),
+  },
+  {
     key: "storage",
     label: t("settings.file_storage"),
     icon: "database",
@@ -134,7 +142,9 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
 export const DEFAULT_SETTINGS_SECTION: SettingsSectionKey = "organization";
 
 export function visibleSettingsSections(user: SessionUser): SettingsSection[] {
-  return SETTINGS_SECTIONS.filter((section) => !section.instanceOnly || (section.key === "platform" ? canManagePlatform(user) : user.isInstanceAdmin));
+  return SETTINGS_SECTIONS.filter((section) =>
+    (section.key !== "operatorOAuth" || (Boolean(user.operatorOAuthEnabled) && ["OWNER", "ADMIN"].includes(user.role)))
+    && (!section.instanceOnly || (section.key === "platform" ? canManagePlatform(user) : user.isInstanceAdmin)));
 }
 
 export function settingsSectionKey(value: string | null | undefined): SettingsSectionKey | null {

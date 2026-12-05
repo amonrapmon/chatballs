@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 
+import { ConnectedApplications } from "../operator-oauth/ConnectedApplications";
 import { api } from "../../api/client";
 import { Icon } from "../../shared/icons";
 import { useMediaQuery } from "../../shared/useMediaQuery";
@@ -20,13 +21,14 @@ import { t } from "../../i18n";
 // кадры P1/P2): слева «кто я и как выглядит интерфейс», справа безопасность.
 // Всё здесь принадлежит учётной записи, а не организации (ADR-0029).
 
-type MobileSection = "notifications" | "password" | "totp" | "sessions";
+type MobileSection = "notifications" | "password" | "totp" | "sessions" | "operatorOAuth";
 
 const MOBILE_TITLE: Record<MobileSection, string> = {
   notifications: t("profile.work_event_notifications"),
   password: t("profile.change_password"),
   totp: t("profile.two_factor_authentication"),
   sessions: t("common.active_sessions"),
+  operatorOAuth: t("operatorOAuth.connections"),
 };
 
 export function ProfilePage({ user, onUserUpdated, reload, onLogout, onBack }: { user: SessionUser; onUserUpdated: (user: SessionUser) => void; reload: () => void; onLogout: () => void; onBack: () => void }) {
@@ -40,6 +42,7 @@ export function ProfilePage({ user, onUserUpdated, reload, onLogout, onBack }: {
     <>
       <ProfilePasswordForm passwords={page.passwords} message={page.passwordMessage} mismatch={page.passwordMismatch} ready={page.passwordReady} saving={page.savingPassword} setPasswords={page.setPasswords} onSubmit={page.updatePassword} />
       <ProfileTotpCard user={user} message={page.totpMessage} saving={page.savingTotp} onToggle={page.toggleTotp} />
+      {user.operatorOAuthEnabled && <ConnectedApplications key={user.organizationPublicId} organization={user.organizationPublicId} />}
       <ProfileSessionsCard message={page.sessionsMessage} revoking={page.revokingSessions} onRevoke={page.revokeOtherSessions} />
     </>
   );
@@ -57,6 +60,7 @@ export function ProfilePage({ user, onUserUpdated, reload, onLogout, onBack }: {
           {section === "password" && <ProfilePasswordForm passwords={page.passwords} message={page.passwordMessage} mismatch={page.passwordMismatch} ready={page.passwordReady} saving={page.savingPassword} setPasswords={page.setPasswords} onSubmit={page.updatePassword} />}
           {section === "totp" && <ProfileTotpCard user={user} message={page.totpMessage} saving={page.savingTotp} onToggle={page.toggleTotp} />}
           {section === "sessions" && <ProfileSessionsCard message={page.sessionsMessage} revoking={page.revokingSessions} onRevoke={page.revokeOtherSessions} />}
+          {section === "operatorOAuth" && user.operatorOAuthEnabled && <ConnectedApplications key={user.organizationPublicId} organization={user.organizationPublicId} />}
           {!section && (
             <>
               <ProfileHeader user={user} compact onLogout={onLogout} />
@@ -67,6 +71,7 @@ export function ProfilePage({ user, onUserUpdated, reload, onLogout, onBack }: {
                 <MobileLink label={MOBILE_TITLE.notifications} value={summary.messenger} tone="ok" onOpen={() => setSection("notifications")} />
                 <MobileLink label={MOBILE_TITLE.password} onOpen={() => setSection("password")} />
                 <MobileLink label={MOBILE_TITLE.totp} value={user.totpEnabled ? t("common.on_2") : t("common.off_2")} onOpen={() => setSection("totp")} />
+                {user.operatorOAuthEnabled && <MobileLink label={MOBILE_TITLE.operatorOAuth} onOpen={() => setSection("operatorOAuth")} />}
                 <MobileLink label={MOBILE_TITLE.sessions} value={summary.sessions ? String(summary.sessions) : ""} onOpen={() => setSection("sessions")} />
               </div>
             </>
