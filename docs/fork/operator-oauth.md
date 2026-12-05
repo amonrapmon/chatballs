@@ -134,3 +134,29 @@ To check compatibility without obtaining a grant, the confidential client can
 GET `/api/v1/operator-oauth/{organization}/configuration/` with the same Basic
 credentials. The response exposes only its registration and the protocol version
 (no operator information); verify the intended exact callback and required scopes.
+
+### Optional Contact Reference capability
+
+Explicitly opt the confidential application and a new operator grant in to
+`contacts:reference`. Existing grants are not upgraded or required to change.
+Call `GET /api/v1/organizations/{organization}/conversations/{id}/contact-reference/`
+with the short-lived Operator bearer. Current native membership and visibility
+apply on every call; invisible, missing and merged-away contacts are not disclosed.
+Use the pair organization/contact plus the receiving application's trusted
+installation identifier for persistence. The API accepts no installation URL.
+Never key a business association by phone, display name, provider ID or username.
+The response is private, not cacheable, and must not be logged raw.
+
+| Channel | Stable reference | Phone evidence emitted |
+|---|---|---|
+| Telegram native | Organization + Contact; one identity resolved in this connection | Only new directly shared contacts in a private chat, bound to the sender's numeric ID; normalized international representation; must match current Contact phone |
+| MAX native | Organization + Contact | Unknown for vCard or existing share timestamp: the payload handling here does not prove that the attached phone belongs to the sender |
+| VK | Organization + Contact | Unknown, no guessing from user ID or username |
+| WhatsApp through a connector | Organization + Contact; route identity when available | Unknown: observed phone or a numeric provider ID is not a user-owned verified phone |
+| WEB | Organization + Contact | Unknown for a self-reported form |
+| API Connector, Gateway, Native Mirror | Organization + Contact | Profile enrichment is observation, not ownership verification |
+
+Migration adds evidence for future trusted Telegram events without backfilling past
+records from the mutable Contact field or timestamp. Existing Green Adapter is
+unchanged. Provider-specific reference is deliberately withheld in this initial
+contract; internal stable Contact IDs suffice for durable mapping.

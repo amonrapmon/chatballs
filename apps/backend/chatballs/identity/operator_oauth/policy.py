@@ -24,9 +24,12 @@ MAX_ROTATIONS = 256
 READ = "conversations:read"
 SEND = "messages:send"
 REALTIME = "conversations:realtime"
-SUPPORTED_SCOPES = {READ: "conversations.view", SEND: "conversations.operate", REALTIME: "conversations.view"}
+CONTACT_REFERENCE = "contacts:reference"
+SUPPORTED_SCOPES = {READ: "conversations.view", SEND: "conversations.operate",
+                    REALTIME: "conversations.view", CONTACT_REFERENCE: "conversations.view"}
 ROUTE_SCOPES = {
     ("conversation-list", "GET"): READ,
+    ("conversation-contact-reference", "GET"): CONTACT_REFERENCE,
     ("conversation-messages", "GET"): READ,
     ("conversation-messages", "POST"): SEND,
 }

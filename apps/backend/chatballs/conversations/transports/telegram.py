@@ -45,7 +45,8 @@ def _normalize(update: dict) -> InboundMessage | None:
     sender = message.get("from") or {}
     chat = message.get("chat") or {}
     # Контакт приходит отдельным сообщением без текста (ответ на request_contact).
-    phone = str((message.get("contact") or {}).get("phone_number") or "")
+    contact = message.get("contact") or {}
+    phone = str(contact.get("phone_number") or "")
     # Голосовое (дизайн-базлайн v2): file_id скачивается в ingest через getFile.
     voice = message.get("voice") or {}
     voice_file_id = str(voice.get("file_id") or "")
@@ -64,6 +65,11 @@ def _normalize(update: dict) -> InboundMessage | None:
         display_name=str(name),
         username=str(sender.get("username") or ""),
         phone=phone,
+        sender_owns_shared_phone=bool(
+            isinstance(contact.get("user_id"), int) and not isinstance(contact.get("user_id"), bool)
+            and contact.get("user_id") == sender["id"] and chat.get("type") == "private"
+            and not message.get("forward_origin") and not message.get("forward_from")
+        ),
         voice_file_id=voice_file_id,
         voice_duration=int(voice.get("duration") or 0),
         voice_mime=str(voice.get("mime_type") or "audio/ogg"),

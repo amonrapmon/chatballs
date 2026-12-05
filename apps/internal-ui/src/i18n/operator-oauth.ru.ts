@@ -27,6 +27,7 @@ export const operatorOAuthRu = {
   "operatorOAuth.connections": "Подключённые приложения",
   "operatorOAuth.read": "Читать доступные вам диалоги",
   "operatorOAuth.send": "Отправлять текстовые сообщения от вашего имени",
+  "operatorOAuth.contactReference": "Читать идентификатор контакта и подтверждённый номер",
   "operatorOAuth.realtime": "Получать обновления диалогов",
   "operatorOAuth.consent": "Подключение операторского приложения",
   "operatorOAuth.limits": "Приложение может работать только в этой организации, пока действуют ваша сессия и права.",

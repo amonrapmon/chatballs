@@ -27,6 +27,7 @@ export const operatorOAuthEn = {
   "operatorOAuth.connections": "Connected applications",
   "operatorOAuth.read": "Read your permitted conversations",
   "operatorOAuth.send": "Send text messages as you",
+  "operatorOAuth.contactReference": "Read contact references and verified phone numbers",
   "operatorOAuth.realtime": "Receive conversation updates",
   "operatorOAuth.consent": "Connect an operator application",
   "operatorOAuth.limits": "The application can act only in this organization, while your original session and permissions are valid.",

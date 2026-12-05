@@ -1,7 +1,7 @@
 import { api } from "../../api/client";
 import { t } from "../../i18n";
 
-export const scopeKeys = ["conversations:read", "messages:send", "conversations:realtime"] as const;
+export const scopeKeys = ["conversations:read", "messages:send", "conversations:realtime", "contacts:reference"] as const;
 export type OAuthScope = typeof scopeKeys[number];
 export type Application = {
   id: string; label: string; redirectUris: string[]; scopes: OAuthScope[]; enabled: boolean; revision: number;
@@ -16,6 +16,7 @@ export const scopeLabel = (scope: OAuthScope) => t({
   "conversations:read": "operatorOAuth.read",
   "messages:send": "operatorOAuth.send",
   "conversations:realtime": "operatorOAuth.realtime",
+  "contacts:reference": "operatorOAuth.contactReference",
 }[scope] as "operatorOAuth.read" | "operatorOAuth.send" | "operatorOAuth.realtime");
 
 export function formatDate(value: string) {

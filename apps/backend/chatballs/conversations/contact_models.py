@@ -118,6 +118,7 @@ class ConnectionIdentity(TenantRelationModel):
     # контактом»). Только такая идентичность считается подтверждённой
     # (ADR-CHATBALLS-0006) — колонка «Статус» на вкладке «Идентификаторы».
     phone_verified_at = models.DateTimeField(null=True, blank=True, db_default=None)
+    owner_shared_phone = models.CharField(max_length=16, blank=True, default="", db_default="")
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
