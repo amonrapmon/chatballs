@@ -8,6 +8,12 @@ from chatballs.identity.operator_oauth.resource import OPERATOR_AUTHENTICATION
 from chatballs.integrations.models import IntegrationProvider
 
 
+def safe_label(value: str) -> str | None:
+    if not value or sum(char.isdecimal() for char in value) >= 7 or "@" in value:
+        return None
+    return value
+
+
 class ContactReferenceView(ConversationViewBase):
     authentication_classes = OPERATOR_AUTHENTICATION
 
@@ -51,8 +57,8 @@ class ContactReferenceView(ConversationViewBase):
             "channel": conversation.channel.code,
             "provider": provider,
             "providerContactReference": None,
-            "displayName": contact.name or None,
-            "username": identity.username or None if identity else None,
+            "displayName": safe_label(contact.name),
+            "username": safe_label(identity.username) if identity else None,
             "phone": phone,
             "phoneProvenance": "telegram_sender_owned_share" if phone else "unknown",
         }, headers={"Cache-Control": "private, no-store"})

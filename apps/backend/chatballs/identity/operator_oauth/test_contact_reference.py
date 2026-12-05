@@ -54,17 +54,21 @@ class ContactReferenceTests(OperatorOAuthFlowMixin, DomainEventTestBase):
     def test_unknown_provenance_never_exports_raw_phone_and_provider_id(self):
         c = self.conversation
         c.contact.phone = "+79990000123"
-        c.contact.save(update_fields=["phone"])
+        c.contact.name = "+79990000123"
+        c.contact.save(update_fields=["phone", "name"])
         conn = c.connection
         conn.provider = IntegrationProvider.TELEGRAM
         conn.save(update_fields=["provider"])
         i = ConnectionIdentity.objects.create(contact=c.contact, connection=conn, external_user_id="79991234567",
-                                              provider_phone="+79990000123", phone_verified_at=timezone.now())
+                                              provider_phone="+79990000123", username="79991234567",
+                                              phone_verified_at=timezone.now())
         res = self.get_reference()
         self.assertEqual(res.status_code, 200)
         self.assertEqual(res.json()["phoneProvenance"], "unknown")
         self.assertIsNone(res.json()["phone"])
         self.assertIsNone(res.json()["providerContactReference"])
+        self.assertIsNone(res.json()["displayName"])
+        self.assertIsNone(res.json()["username"])
         self.assertIn("no-store", res["Cache-Control"])
         i.owner_shared_phone = "+79990000123"
         i.save(update_fields=["owner_shared_phone"])
