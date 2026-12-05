@@ -18,10 +18,10 @@ from django.utils import timezone
 
 from chatballs.channels.models import Channel
 from chatballs.conversations import transports
-from chatballs.conversations.contact_reference import normalize_owner_phone
 from chatballs.conversations.ai_turn import request_ai_turn
 from chatballs.conversations.contact_avatars import refresh_contact_avatar
 from chatballs.conversations.contact_profiles import apply_provider_profile
+from chatballs.conversations.contact_reference import normalize_owner_phone
 from chatballs.conversations.domain_events import (
     operation_key,
     record_fact,
