@@ -277,6 +277,23 @@ paths:
         '400': { description: Invalid operation }
         '404': { description: Not found or grant cannot access the conversation }
         '409': { description: Existing reply or transport conflict }
+  /api/v1/organizations/{organization}/conversations/{conversation}/contact-reference/:
+    parameters:
+      - { $ref: '#/components/parameters/Organization' }
+      - { name: conversation, in: path, required: true, schema: { type: integer, minimum: 1 } }
+    get:
+      operationId: delegatedContactReference
+      security: [{ operatorBearer: [] }]
+      description: Requires explicit contacts:reference consent and current native conversation visibility. No installation identifier is accepted from a caller.
+      responses:
+        '200':
+          description: Minimal reference for the currently visible conversation. Do not cache.
+          headers:
+            Cache-Control: { schema: { const: 'private, no-store' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactReference' }
+        '404': { description: Contact absent, conversation invisible or outside the organization, or delegated authorization unavailable }
 x-operator-websocket:
   url: /ws/organizations/{organization}/conversations/
   scheme: wss
@@ -294,7 +311,22 @@ components:
     Client: { name: client, in: path, required: true, schema: { type: string, format: uuid } }
     Csrf: { name: X-CSRFToken, in: header, required: true, schema: { type: string } }
   schemas:
-    Scope: { enum: ['conversations:read', 'messages:send', 'conversations:realtime'] }
+    Scope: { enum: ['conversations:read', 'messages:send', 'conversations:realtime', 'contacts:reference'] }
+    ContactReference:
+      type: object
+      additionalProperties: false
+      required: [organizationId, conversationId, contactId, channel, provider, providerContactReference, displayName, username, phone, phoneProvenance]
+      properties:
+        organizationId: { type: string, format: uuid }
+        conversationId: { type: string, pattern: '^[1-9][0-9]*$' }
+        contactId: { type: string, pattern: '^[1-9][0-9]*$' }
+        channel: { type: string }
+        provider: { type: string }
+        providerContactReference: { type: 'null', description: 'Withheld by this implementation' }
+        displayName: { type: [string, 'null'] }
+        username: { type: [string, 'null'] }
+        phone: { type: [string, 'null'], pattern: '^\+[1-9][0-9]{6,14}$' }
+        phoneProvenance: { enum: [telegram_sender_owned_share, unknown] }
     Revision:
       type: object
       required: [revision]

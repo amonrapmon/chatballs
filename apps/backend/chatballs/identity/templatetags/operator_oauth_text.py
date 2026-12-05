@@ -15,5 +15,6 @@ def operator_scope(scope):
     return t({
         "conversations:read": "identity.operator_oauth_read",
         "conversations:realtime": "identity.operator_oauth_realtime",
+        "contacts:reference": "identity.operator_oauth_contact_reference",
         "messages:send": "identity.operator_oauth_send",
     }[scope])
