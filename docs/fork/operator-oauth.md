@@ -13,10 +13,10 @@ Based on Chatballs 1.31.2, commit `0c100fd25aa403d56115dc699fb2e03b5f0302f3`. Th
 
 | Scope | Existing capability | Allowed routes |
 | --- | --- | --- |
-| `conversations:read` | `conversations.view` | GET conversations list and GET messages window |
+| `conversations:read` | `conversations.view` | GET conversations list, GET messages window and same-tenant stored contact avatar (visible conversation required) |
 | `messages:send` | `conversations.operate`, plus object/reply guards | POST messages (same actor, author, statistics, delivery and idempotency as native Operator App) |
 | `conversations:realtime` | `conversations.view`, requires read scope, watch visibility through the existing consumer | WSS conversation invalidations only |
-| Media | Not offered | Attachment/audio/voice and all other routes remain native-only; separate tenant-safe review required |
+| Attachments/voice | Not offered | Contact avatars are restricted to the native stored-image endpoint. Attachment/audio/voice and all other media routes remain native-only |
 
 ## Threat model and deployment gate
 

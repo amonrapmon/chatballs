@@ -285,6 +285,22 @@ paths:
         '400': { description: Invalid operation }
         '404': { description: Not found or grant cannot access the conversation }
         '409': { description: Existing reply or transport conflict }
+  /api/v1/organizations/{organization}/conversations/clients/{contact}/avatar/:
+    parameters:
+      - { $ref: '#/components/parameters/Organization' }
+      - { name: contact, in: path, required: true, schema: { type: integer, minimum: 1 } }
+    get:
+      operationId: operatorContactAvatar
+      security: [{ operatorBearer: [] }]
+      description: Requires conversations:read and a currently visible conversation for this same-organization contact. Stored images only; no provider CDN or remote image URL is fetched.
+      responses:
+        '200':
+          description: Stored avatar (private, no-store)
+          content:
+            image/png: { schema: { type: string, format: binary } }
+            image/jpeg: { schema: { type: string, format: binary } }
+            image/webp: { schema: { type: string, format: binary } }
+        '404': { description: Not found or denied }
   /api/v1/organizations/{organization}/conversations/{conversation}/contact-reference/:
     parameters:
       - { $ref: '#/components/parameters/Organization' }

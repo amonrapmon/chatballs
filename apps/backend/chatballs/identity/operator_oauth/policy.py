@@ -29,6 +29,7 @@ SUPPORTED_SCOPES = {READ: "conversations.view", SEND: "conversations.operate",
                     REALTIME: "conversations.view", CONTACT_REFERENCE: "conversations.view"}
 ROUTE_SCOPES = {
     ("conversation-list", "GET"): READ,
+    ("conversation-client-avatar", "GET"): READ,
     ("conversation-contact-reference", "GET"): CONTACT_REFERENCE,
     ("conversation-messages", "GET"): READ,
     ("conversation-messages", "POST"): SEND,
