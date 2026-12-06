@@ -133,6 +133,12 @@ def _audit(request, organization, client_id, scopes, action):
     )
 
 
+def _reauthentication_required(request):
+    if _json(request):
+        return _protect(JsonResponse({"error": "authentication_required"}, status=401))
+    return _protect(render(request, "operator_oauth/consent.html", {"login_required": True}, status=401))
+
+
 @ensure_csrf_cookie
 @csrf_protect
 @require_http_methods(["GET", "POST"])
@@ -140,19 +146,27 @@ def authorize(request, organization_id):
     organization = _organization(request, organization_id)
     with tenant_atomic(organization.pk):
         member = _browser_member(request, organization)
-        if member is None or not valid_login_data(member, request.session, fresh=True):
-            return _protect(render(request, "operator_oauth/consent.html", {"login_required": True}, status=401))
+        fresh = member is not None and valid_login_data(member, request.session, fresh=True)
+        if request.method == "POST" and not fresh:
+            return _reauthentication_required(request)
         try:
             values, nonce, revision, decision = _credentials(request, organization)
             if not values or any(len(value) > 512 for value in values.values()):
                 raise ValueError
             uri = AUTH_URI + "?" + urlencode(values)
-            validator = OperatorValidator(organization.pk, consent=(member, request.session.session_key, nonce))
+            # For GET, establish that a real, enabled application requested the exact
+            # callback before inviting the browser to enter its credentials.
+            consent_context = (member, request.session.session_key, nonce) if fresh else None
+            validator = OperatorValidator(organization.pk, consent=consent_context)
             server = create_server(validator)
             scopes, context = server.validate_authorization_request(uri)
             client = context["request"].client
-            if (not valid_membership(member, scopes) or len(scopes) != len(set(scopes))
-                    or not set(scopes).issubset(SUPPORTED_SCOPES) or (revision is not None and revision != client.revision)):
+            if (len(scopes) != len(set(scopes)) or not set(scopes).issubset(SUPPORTED_SCOPES)
+                    or (revision is not None and revision != client.revision)):
+                return _protect(HttpResponse(status=403))
+            if not fresh:
+                return _reauthentication_required(request)
+            if not valid_membership(member, scopes):
                 return _protect(HttpResponse(status=403))
         except (signing.BadSignature, OAuth2Error, ValueError):
             return _protect(HttpResponse(status=400))
@@ -168,6 +182,7 @@ def authorize(request, organization_id):
                 return _protect(JsonResponse({
                     "application": client.label, "organization": organization.name, "scopes": scopes,
                     "consent": consent, "callback": values["redirect_uri"],
+                    "operator": {"name": member.user.full_name, "email": member.user.email},
                 }), browser_form=True)
             return _protect(render(request, "operator_oauth/consent.html", {
                 "application": client, "organization": organization, "scopes": scopes,

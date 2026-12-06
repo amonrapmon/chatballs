@@ -10,6 +10,7 @@ export type Grant = { id: number; operator: string; authorizedAt: string | null;
 export type Connection = { id: string; label: string; authorizedAt: string | null };
 export type Consent = {
   application: string; organization: string; scopes: OAuthScope[]; callback: string; consent: string;
+  operator?: { name: string; email: string };
 };
 
 export const scopeLabel = (scope: OAuthScope) => t({

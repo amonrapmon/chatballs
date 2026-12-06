@@ -18,7 +18,7 @@ from chatballs.conversations.models import Conversation, Message
 from chatballs.identity.auth.totp_utils import _generate_totp_secret, _totp_code
 from chatballs.identity.models import AuditEvent, EmployeeRole
 from chatballs.identity.operator_oauth.models import OperatorOAuthClient, OperatorOAuthGrant
-from chatballs.identity.operator_oauth.policy import READ, SEND
+from chatballs.identity.operator_oauth.policy import CONTEXT_AGE, LOGIN_AUTH_KEY, READ, SEND
 
 CALLBACK = "https://operator-client.example/callback"
 
@@ -255,6 +255,46 @@ class OperatorOAuthFlowTests(OperatorOAuthFlowMixin, DomainEventTestBase):
         self.assertEqual(self.approve(form).status_code, 400)
         with override_settings(CHATBALLS_OPERATOR_OAUTH=False):
             self.assertEqual(self.form().status_code, 404)
+
+    def test_json_reauthentication_resumes_only_a_valid_original_request(self):
+        def preview(**changes):
+            return self.browser.get(
+                self.auth_url, {**self.params, **changes}, secure=True, HTTP_ACCEPT="application/json",
+            )
+
+        invalid = preview(redirect_uri="https://other.example/callback")
+        self.assertEqual(invalid.status_code, 400)
+        self.assertFalse(invalid.has_header("Location"))
+        self.assertEqual(preview().json(), {"error": "authentication_required"})
+        self.native_login()
+        validated = preview()
+        original = validated.json()
+        self.assertEqual(original["operator"]["email"], self.user.email)
+        session = validated.wsgi_request.session
+        proof = dict(session[LOGIN_AUTH_KEY])
+        proof["at"] -= CONTEXT_AGE + 1
+        session[LOGIN_AUTH_KEY] = proof
+        session.save()
+        self.assertEqual(preview().status_code, 401)
+
+        def approve(consent):
+            return self.browser.post(
+                self.auth_url, {"decision": "allow", "consent": consent}, content_type="application/json",
+                secure=True, HTTP_ACCEPT="application/json", HTTP_X_CSRFTOKEN=self.csrf(),
+                HTTP_ORIGIN="https://testserver",
+            )
+
+        self.assertEqual(approve(original["consent"]).json(), {"error": "authentication_required"})
+        self.assertFalse(OperatorOAuthGrant.objects.exists())
+        self.native_login()
+        fresh = preview().json()
+        self.assertEqual(fresh["callback"], CALLBACK)
+        response = approve(fresh["consent"])
+        self.assertEqual(response.status_code, 200)
+        params = parse_qs(urlsplit(response.json()["callback"]).query)
+        self.assertEqual(params["state"], [self.params["state"]])
+        self.assertEqual(self.token(params["code"][0]).status_code, 200)
+        self.assertEqual(approve(fresh["consent"]).status_code, 400)
 
     def test_pending_totp_does_not_authorize_then_valid_login_does(self):
         self.user.totp_secret = _generate_totp_secret()

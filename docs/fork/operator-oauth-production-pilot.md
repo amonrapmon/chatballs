@@ -94,3 +94,40 @@
 
 Проверки и ограничения описаны в [Handoff](operator-oauth.md). Теги, публикация
 релиза, миграция и запуск на production в рамках этой работы не выполняются.
+
+### OAuth logging: canonical frontend
+
+The canonical frontend Nginx writes method, normalized path, status, bytes,
+and a request ID, without raw requests, query, referrer, headers or body. The
+OAuth API locations suppress Nginx upstream-error lines, which otherwise embed
+the raw request; the 4xx/5xx outcome remains in the access log. Build a fresh
+frontend image from the reviewed RC and validate it **before** retiring a local
+log override. This does not change transporter, Native Mirror, API Connector,
+OAuth client registrations, tokens, or the database.
+
+The bundled Caddyfile does not enable HTTP access logging; per-site imports
+and the external ingress are installation-specific. Keep outer Traefik/Nginx
+or Caddy access logs query-free and redact headers; never turn on debug tracing
+or capture bodies for OAuth. Gunicorn's canonical Compose commands do not
+enable access logging. Do not add `--access-logfile`/debug at runtime without
+checking the actual worker log. Django operates with OAuthLib logging disabled
+and production DEBUG off; do not capture request headers, query, body or
+locals in a third-party error handler. Validate all active layers on the
+target release with unique synthetic markers (including returned errors);
+checking Nginx alone is not proof for the production chain.
+
+The Nginx regression uses a local synthetic upstream returning 400, followed by
+an unavailable upstream returning 502, with distinct synthetic credential
+markers. It asserts retained method/path/status/request ID and absence of
+all markers from the test access and error logs.
+
+### Reauthentication in operator consent
+
+The Chatballs SPA reuses native sign-in and TOTP on the consent route, then
+reloads the original request and shows the verified operator identity. The
+backend verifies the existing enabled client and exact redirect before
+returning the reauthentication prompt. Keep the existing freshness and consent
+limits. Rebuild both frontend and backend-app for this increment. The Portal
+companion RC can replace a recent expired state with a new one; it cannot
+exchange the expired transaction's code. Automatic registration of new
+operator clients and employee mappings is not enabled.
