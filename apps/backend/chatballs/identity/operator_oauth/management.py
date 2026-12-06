@@ -124,6 +124,8 @@ def update_client(request, client_id):
     if type(data["revision"]) is not int or data["revision"] != client.revision:
         return _error(409)
     changed = [key for key, value in fields.items() if getattr(client, key) != value]
+    if client.provision_installation_id and (set(changed) - {"enabled"} or fields["enabled"] and not client.enabled):
+        return _error(409)
     if changed:
         for key in changed:
             setattr(client, key, fields[key])
@@ -143,6 +145,8 @@ def rotate(request, client_id):
     except ValidationError:
         return _error()
     if type(data["revision"]) is not int or data["revision"] != client.revision:
+        return _error(409)
+    if client.provision_installation_id:
         return _error(409)
     secret = token_urlsafe(32)
     client.secret_hash = make_password(secret)

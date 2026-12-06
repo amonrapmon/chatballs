@@ -5,6 +5,42 @@ import uuid
 from django.db import models
 
 
+class TrustedPortalInstallation(models.Model):
+    """Global machine trust. Only the installation administrator may mutate it."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    label = models.CharField(max_length=100)
+    callback = models.CharField(max_length=512, unique=True)
+    secret_hash = models.CharField(max_length=128)
+    revision = models.PositiveIntegerField(default=1)
+    enabled = models.BooleanField(default=True)
+
+    def __str__(self):
+        return str(self.pk)
+
+
+class OperatorProvisionRequest(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    installation = models.ForeignKey(TrustedPortalInstallation, on_delete=models.CASCADE)
+    revision = models.PositiveIntegerField()
+    expires_at = models.DateTimeField(db_index=True)
+    company_id = models.CharField(max_length=50)
+    operator_callback = models.CharField(max_length=512)
+    state = models.CharField(max_length=128)
+    pkce_challenge = models.CharField(max_length=43)
+    scopes = models.JSONField()
+    phase = models.CharField(max_length=12, default="browser")
+    organization_id = models.BigIntegerField(null=True)
+    membership_id = models.BigIntegerField(null=True)
+    authorize_session = models.TextField(default="")
+    code_digest = models.CharField(max_length=64, unique=True, null=True)
+    reserved_client_id = models.UUIDField(null=True)
+    reserved_secret = models.TextField(default="")
+
+    def __str__(self):
+        return str(self.pk)
+
+
 class OperatorOAuthClient(models.Model):
     organization = models.ForeignKey("identity.Organization", on_delete=models.CASCADE)
     public_id = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
@@ -14,6 +50,14 @@ class OperatorOAuthClient(models.Model):
     scopes = models.JSONField(default=list)
     revision = models.PositiveIntegerField(default=1)
     enabled = models.BooleanField(default=True)
+    provision_installation = models.ForeignKey(TrustedPortalInstallation, null=True, on_delete=models.PROTECT)
+    provision_company = models.CharField(max_length=50, default="")
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["provision_installation", "provision_company"],
+                                    name="operator_provision_unique_company"),
+        ]
 
     def __str__(self):
         return str(self.public_id)

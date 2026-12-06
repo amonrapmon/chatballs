@@ -29,6 +29,7 @@ from chatballs.identity.operator_oauth.policy import (
     REFRESH_IDLE_TTL,
     STATE,
     live_session_expiry,
+    trusted_client,
 )
 
 
@@ -43,9 +44,10 @@ def client_for(organization_id, client_id):
         return None
     if str(public_id) != client_id:
         return None
-    return OperatorOAuthClient.objects.filter(
+    client = OperatorOAuthClient.objects.filter(
         public_id=public_id, organization_id=organization_id, enabled=True,
     ).first()
+    return client if client and trusted_client(client) else None
 
 
 class OperatorValidator(RequestValidator):

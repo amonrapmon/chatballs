@@ -113,3 +113,10 @@ jobs:
           python -m pytest -q --reuse-db \
             chatballs/identity/test_external_checks_migration.py \
             chatballs/updates
+
+      - name: Trusted Portal provisioning and Operator OAuth
+        working-directory: candidate/apps/backend
+        run: |
+          python -m pytest -q --reuse-db \
+            chatballs/identity/operator_provision \
+            chatballs/identity/operator_oauth

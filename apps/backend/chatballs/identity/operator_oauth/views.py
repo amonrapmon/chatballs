@@ -271,6 +271,13 @@ def exchange(request, organization_id):
                 "user_id": str(grant.membership.user_id),
                 "membership_id": str(grant.membership_id),
             }
+            if grant_type == "authorization_code":
+                # Display only, never identity keys. Existing clients can ignore
+                # these optional labels; do not send email or new permissions.
+                payload["operator_display"] = {
+                    "name": grant.membership.user.full_name,
+                    "organization": organization.name,
+                }
             body = json.dumps(payload)
         return _protect(HttpResponse(body, status=status, headers=headers))
 

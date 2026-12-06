@@ -161,10 +161,14 @@ class OperatorOAuthFlowTests(OperatorOAuthFlowMixin, DomainEventTestBase):
             "membership_id": str(membership.pk),
         }
         self.assertEqual(issued.json()["operator"], expected)
+        self.assertEqual(issued.json()["operator_display"], {
+            "name": self.user.full_name, "organization": self.organization.name,
+        })
         self.assertEqual(issued["Cache-Control"], "no-store")
         refreshed = self.refresh(issued.json()["refresh_token"])
         self.assertEqual(refreshed.status_code, 200)
         self.assertEqual(refreshed.json()["operator"], expected)
+        self.assertNotIn("operator_display", refreshed.json())
         denied = self.refresh(refreshed.json()["refresh_token"], secret=get_random_string(48))
         self.assertEqual(denied.status_code, 401)
         self.assertNotIn("operator", denied.json())

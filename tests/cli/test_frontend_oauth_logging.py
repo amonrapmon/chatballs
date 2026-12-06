@@ -17,7 +17,11 @@ CONFIG = Path(__file__).resolve().parents[2] / "deploy/nginx/frontend.production
 
 
 @pytest.mark.skipif(not NGINX, reason="Nginx binary not available")
-def test_oauth_access_and_upstream_errors_omit_credentials(tmp_path):
+@pytest.mark.parametrize("path", [
+    "/api/v1/operator-oauth/00000000-0000-0000-0000-000000000001/token/",
+    "/api/v1/operator-provision/redeem/",
+])
+def test_oauth_access_and_upstream_errors_omit_credentials(tmp_path, path):
     class Upstream(BaseHTTPRequestHandler):
         def do_POST(self):  # noqa: N802
             self.rfile.read(int(self.headers["Content-Length"]))
@@ -44,7 +48,6 @@ def test_oauth_access_and_upstream_errors_omit_credentials(tmp_path):
         "events {} http { client_body_temp_path body; proxy_temp_path proxy; "
         f"fastcgi_temp_path fcgi; uwsgi_temp_path uwsgi; scgi_temp_path scgi; {src} }}"
     )
-    path = "/api/v1/operator-oauth/00000000-0000-0000-0000-000000000001/token/"
     marker = "OAUTH_SYNTHETIC_"
     req = Request(
         f"http://127.0.0.1:{port}{path}?state={marker}STATE&code={marker}CODE",

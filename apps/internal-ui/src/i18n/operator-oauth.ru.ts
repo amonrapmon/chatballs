@@ -38,4 +38,9 @@ export const operatorOAuthRu = {
   "operatorOAuth.allow": "Предоставить доступ",
   "operatorOAuth.deny": "Отказать",
   "operatorOAuth.return": "Вернуться в приложение",
+  "operatorOAuth.provisionTitle": "Подключить организацию",
+  "operatorOAuth.provisionExplain": "Выберите организацию для этой Панельки. Сотрудники по-прежнему дают доступ от своего имени.",
+  "operatorOAuth.provisionOrganization": "Организация Chatballs",
+  "operatorOAuth.provisionConfirm": "Подключить организацию",
+  "operatorOAuth.provisionAccess": "Войдите под учётной записью, которая может управлять этой организацией.",
 } as const;

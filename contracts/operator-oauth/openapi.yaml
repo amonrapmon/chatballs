@@ -138,6 +138,14 @@ paths:
                       client_id: { type: string, format: uuid }
                       user_id: { type: string, pattern: '^[1-9][0-9]*$' }
                       membership_id: { type: string, pattern: '^[1-9][0-9]*$' }
+                  operator_display:
+                    description: Optional authenticated display labels for a first-link review. Sent only for authorization_code, never used as identity keys.
+                    type: object
+                    additionalProperties: false
+                    required: [name, organization]
+                    properties:
+                      name: { type: string }
+                      organization: { type: string }
         '400': { description: Invalid request or grant }
         '401': { description: Invalid client }
         '429': { description: Peer rate limit }

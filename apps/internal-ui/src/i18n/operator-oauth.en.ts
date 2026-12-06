@@ -38,4 +38,9 @@ export const operatorOAuthEn = {
   "operatorOAuth.allow": "Allow access",
   "operatorOAuth.deny": "Deny access",
   "operatorOAuth.return": "Return to the application",
+  "operatorOAuth.provisionTitle": "Connect an organization",
+  "operatorOAuth.provisionExplain": "Choose the organization this Portal may connect. Employees still grant access personally.",
+  "operatorOAuth.provisionOrganization": "Chatballs organization",
+  "operatorOAuth.provisionConfirm": "Connect organization",
+  "operatorOAuth.provisionAccess": "Sign in with an account that can administer this organization.",
 } as const;

@@ -118,6 +118,14 @@ def valid_login_data(membership, data, *, fresh=False):
     )
 
 
+def trusted_client(client):
+    if not client.provision_installation_id:
+        return True
+    from chatballs.identity.operator_oauth.models import TrustedPortalInstallation
+
+    return TrustedPortalInstallation.objects.filter(pk=client.provision_installation_id, enabled=True).exists()
+
+
 def live_session_expiry(grant, *, now=None):
     now = now or timezone.now()
     client = grant.client
@@ -125,6 +133,7 @@ def live_session_expiry(grant, *, now=None):
     if not (
         not grant.revoked
         and client.enabled
+        and trusted_client(client)
         and grant.organization_id == client.organization_id == member.organization_id
         and grant.client_revision == client.revision
         and grant.redirect_uri in client.redirect_uris
