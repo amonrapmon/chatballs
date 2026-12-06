@@ -107,6 +107,8 @@ services:
       --timeout $${CHATBALLS_GUNICORN_TIMEOUT:-60}"
     environment:
       CHATBALLS_DB_ROLE: app
+      # Explicit operator-only opt-in. Keep off until HTTPS/proxy and client are reviewed.
+      CHATBALLS_OPERATOR_OAUTH: "${CHATBALLS_OPERATOR_OAUTH:-false}"
     volumes:
       # Только общий том: паролей platform и migration у публичного процесса
       # нет даже в файловой системе (они в своих томах, см. сервис secrets).

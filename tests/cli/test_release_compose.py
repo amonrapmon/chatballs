@@ -120,3 +120,13 @@ def test_pinning_rejects_floating_tag(tmp_path: Path) -> None:
     )
     assert result.returncode != 0
     assert "@sha256" in result.stdout + result.stderr
+
+
+def test_operator_oauth_is_opt_in_on_app_surface_only() -> None:
+    name = "CHATBALLS_OPERATOR_OAUTH"
+    exposed = {
+        service: definition["environment"][name]
+        for service, definition in _compose()["services"].items()
+        if name in definition.get("environment", {})
+    }
+    assert exposed == {"backend-app": "${CHATBALLS_OPERATOR_OAUTH:-false}"}

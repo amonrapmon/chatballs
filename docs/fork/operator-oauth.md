@@ -160,3 +160,23 @@ Migration adds evidence for future trusted Telegram events without backfilling p
 records from the mutable Contact field or timestamp. Existing Green Adapter is
 unchanged. Provider-specific reference is deliberately withheld in this initial
 contract; internal stable Contact IDs suffice for durable mapping.
+
+
+## RC1: эксплуатационный переключатель
+
+Канонический Compose передаёт `CHATBALLS_OPERATOR_OAUTH` только в
+`backend-app` и оставляет его выключенным по умолчанию. Настройки Platform,
+worker, хранилища и контрактов транспорта не меняются. Переключатель не
+запускает автоматическую миграцию или регистрацию приложения. См.
+[порядок backup, запуска и отката](operator-oauth-production-pilot.md).
+
+На точной базе `0c100fd2` в отдельном PostgreSQL 17/pgvector применены
+миграции исходного коммита, затем все шесть RC-миграций штатной ролью
+migration. Повторный запуск ничего не применил; `makemigrations --check`
+чист. Для старого кода на новой схеме прошёл только Django system check,
+а не полный тест отката. На PostgreSQL/Redis пройдено 38 OAuth,
+Contact Reference, Connector/Mirror и routing тестов; 1 пропущен.
+Compose 2.39.4 отрендерил выключенный и включённый варианты, отличие
+только в одном параметре `backend-app`. Тесты release Compose:
+16 прошли, 1 предусмотренный пропуск. Docker-образы и фактический ingress
+на production не проверялись.
