@@ -17,6 +17,7 @@ from django.urls import reverse
 from chatballs.conversations.domain_event_test_base import DomainEventTestBase
 from chatballs.identity.models import OrganizationMembership
 from chatballs.identity.operator_oauth.models import OperatorOAuthClient, TrustedPortalInstallation
+from chatballs.identity.operator_oauth.policy import CONTEXT_AGE, LOGIN_AUTH_KEY
 from chatballs.identity.operator_oauth.test_flow import OperatorOAuthFlowMixin
 
 FIXED = "https://portal.example.net/api/chatballs/provision/callback"
@@ -108,6 +109,25 @@ class ProvisionTests(OperatorOAuthFlowMixin, DomainEventTestBase):
         call_command("operator_provision_trust", "revoke", installation_id=self.trust.pk, stdout=StringIO())
         self.assertEqual(self.partner.get(cfg, secure=True, HTTP_AUTHORIZATION=credential).status_code, 401)
         self.assertEqual(self.start().status_code, 401)
+
+    def test_personal_consent_does_not_relax_administrative_freshness(self):
+        self.native_login()
+        rid = self.start().json()["request_id"]
+        url = reverse("operator-provision-authorize", args=[rid])
+        preview = self.browser.get(url, secure=True)
+        self.assertEqual(preview.status_code, 200)
+        session = preview.wsgi_request.session
+        proof = session[LOGIN_AUTH_KEY]
+        session[LOGIN_AUTH_KEY] = {**proof, "at": proof["at"] - CONTEXT_AGE - 1}
+        session.save()
+        self.assertEqual(self.form().status_code, 200)
+        self.assertEqual(self.browser.get(url, secure=True).json(), {"error": "authentication_required"})
+        response = self.browser.post(url, {
+            "decision": "allow", "consent": preview.json()["consent"],
+            "organization_id": str(self.organization.public_id),
+        }, secure=True, content_type="application/json",
+            HTTP_X_CSRFTOKEN=self.csrf(), HTTP_ORIGIN="https://testserver")
+        self.assertEqual(response.status_code, 403)
 
     def test_admin_role_is_rechecked_before_activation(self):
         self.native_login()

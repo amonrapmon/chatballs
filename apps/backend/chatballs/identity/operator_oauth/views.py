@@ -27,8 +27,8 @@ from chatballs.identity.operator_oauth.policy import (
     VERIFIER,
     enabled,
     session_fingerprint,
-    valid_login_data,
     valid_membership,
+    valid_personal_session,
 )
 from chatballs.identity.operator_oauth.protocol import OperatorValidator, create_server
 from chatballs.identity.operator_oauth.queries import current_grants
@@ -146,8 +146,8 @@ def authorize(request, organization_id):
     organization = _organization(request, organization_id)
     with tenant_atomic(organization.pk):
         member = _browser_member(request, organization)
-        fresh = member is not None and valid_login_data(member, request.session, fresh=True)
-        if request.method == "POST" and not fresh:
+        session_valid = member is not None and valid_personal_session(member, request.session)
+        if request.method == "POST" and not session_valid:
             return _reauthentication_required(request)
         try:
             values, nonce, revision, decision = _credentials(request, organization)
@@ -156,7 +156,7 @@ def authorize(request, organization_id):
             uri = AUTH_URI + "?" + urlencode(values)
             # For GET, establish that a real, enabled application requested the exact
             # callback before inviting the browser to enter its credentials.
-            consent_context = (member, request.session.session_key, nonce) if fresh else None
+            consent_context = (member, request.session.session_key, nonce) if session_valid else None
             validator = OperatorValidator(organization.pk, consent=consent_context)
             server = create_server(validator)
             scopes, context = server.validate_authorization_request(uri)
@@ -164,7 +164,7 @@ def authorize(request, organization_id):
             if (len(scopes) != len(set(scopes)) or not set(scopes).issubset(SUPPORTED_SCOPES)
                     or (revision is not None and revision != client.revision)):
                 return _protect(HttpResponse(status=403))
-            if not fresh:
+            if not session_valid:
                 return _reauthentication_required(request)
             if not valid_membership(member, scopes):
                 return _protect(HttpResponse(status=403))
@@ -288,7 +288,7 @@ def permissions(request, organization_id):
     organization = _organization(request, organization_id)
     with tenant_atomic(organization.pk):
         member = _browser_member(request, organization)
-        if member is None or not valid_login_data(member, request.session):
+        if member is None or not valid_personal_session(member, request.session):
             raise Http404
         grants = OperatorOAuthGrant.objects.filter(
             organization=organization, membership=member, revoked=False, client__enabled=True,

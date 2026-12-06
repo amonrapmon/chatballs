@@ -3,11 +3,14 @@
 import base64
 import hashlib
 import json
+from datetime import timedelta
 from html.parser import HTMLParser
+from unittest.mock import patch
 from urllib.parse import parse_qs, urlencode, urlsplit
 from uuid import uuid4
 
 from django.contrib.auth.hashers import make_password
+from django.contrib.sessions.models import Session
 from django.test import Client, override_settings
 from django.urls import reverse
 from django.utils import timezone
@@ -18,7 +21,8 @@ from chatballs.conversations.models import Conversation, Message
 from chatballs.identity.auth.totp_utils import _generate_totp_secret, _totp_code
 from chatballs.identity.models import AuditEvent, EmployeeRole
 from chatballs.identity.operator_oauth.models import OperatorOAuthClient, OperatorOAuthGrant
-from chatballs.identity.operator_oauth.policy import CONTEXT_AGE, LOGIN_AUTH_KEY, READ, SEND
+from chatballs.identity.operator_oauth.policy import LOGIN_AUTH_KEY, READ, SEND
+from chatballs.identity.sessions import SESSION_STARTED_KEY
 
 CALLBACK = "https://operator-client.example/callback"
 
@@ -274,11 +278,8 @@ class OperatorOAuthFlowTests(OperatorOAuthFlowMixin, DomainEventTestBase):
         validated = preview()
         original = validated.json()
         self.assertEqual(original["operator"]["email"], self.user.email)
-        session = validated.wsgi_request.session
-        proof = dict(session[LOGIN_AUTH_KEY])
-        proof["at"] -= CONTEXT_AGE + 1
-        session[LOGIN_AUTH_KEY] = proof
-        session.save()
+        session_key = validated.wsgi_request.session.session_key
+        Session.objects.filter(session_key=session_key).delete()
         self.assertEqual(preview().status_code, 401)
 
         def approve(consent):
@@ -299,6 +300,73 @@ class OperatorOAuthFlowTests(OperatorOAuthFlowMixin, DomainEventTestBase):
         self.assertEqual(params["state"], [self.params["state"]])
         self.assertEqual(self.token(params["code"][0]).status_code, 200)
         self.assertEqual(approve(fresh["consent"]).status_code, 400)
+
+    def old_native_login(self, *, oauth_enabled, totp=False):
+        old = timezone.now() - timedelta(days=120)
+        if totp:
+            self.user.totp_secret = _generate_totp_secret()
+            self.user.totp_enabled = True
+            self.user.save(update_fields=["totp_secret", "totp_enabled"])
+        # A session issued 120 days ago, kept alive by normal native activity.
+        # Leave native cookie settings untouched.
+        with (override_settings(CHATBALLS_OPERATOR_OAUTH=oauth_enabled),
+              patch("django.utils.timezone.now", return_value=old),
+              patch("time.time", return_value=old.timestamp()),
+              patch("chatballs.identity.operator_oauth.policy.time", return_value=old.timestamp())):
+            self.native_login(status=not totp)
+            if totp:
+                response = self.browser.post(
+                    "/api/v1/auth/totp/verify/", {"code": _totp_code(self.user.totp_secret)},
+                    content_type="application/json", secure=True, HTTP_X_CSRFTOKEN=self.csrf(),
+                    HTTP_ORIGIN="https://testserver",
+                )
+                self.assertEqual(response.status_code, 200, response.content)
+        key = self.browser.cookies["__Host-chatballs-app-session"].value
+        for elapsed_days in range(7, 120, 7):
+            with patch("django.utils.timezone.now", return_value=old + timedelta(days=elapsed_days)):
+                self.assertTrue(self.browser.get("/api/v1/auth/session/", secure=True).json()["authenticated"])
+        self.assertEqual(self.browser.cookies["__Host-chatballs-app-session"].value, key)
+        session = Session.objects.get(session_key=key)
+        self.assertGreater(session.expire_date, timezone.now())
+        self.assertEqual(session.get_decoded()[SESSION_STARTED_KEY], old.isoformat())
+        self.assertEqual(LOGIN_AUTH_KEY in session.get_decoded(), oauth_enabled)
+        return key
+
+    def test_pre_feature_native_session_four_months_old_can_consent_without_new_login(self):
+        session_key = self.old_native_login(oauth_enabled=False)
+        preview = self.browser.get(self.auth_url, self.params, secure=True, HTTP_ACCEPT="application/json")
+        self.assertEqual(preview.status_code, 200, preview.content)
+        self.assertEqual(preview.json()["operator"]["email"], self.user.email)
+        self.assertFalse(OperatorOAuthGrant.objects.exists())  # GET does not grant anything.
+        issued = self.token(self.code())
+        self.assertEqual(issued.status_code, 200, issued.content)
+        self.assertEqual(issued.json()["operator"]["membership_id"], str(self.member.pk))
+        refreshed = self.refresh(issued.json()["refresh_token"])
+        self.assertEqual(refreshed.status_code, 200, refreshed.content)
+        self.assertEqual(self.list(refreshed.json()["access_token"]).status_code, 200)
+        self.assertEqual(self.browser.cookies["__Host-chatballs-app-session"].value, session_key)
+        self.assertNotIn(LOGIN_AUTH_KEY, Session.objects.get(session_key=session_key).get_decoded())
+        Session.objects.filter(session_key=session_key).update(expire_date=timezone.now())
+        self.assertEqual(self.form().status_code, 401)
+        self.assertEqual(self.list(refreshed.json()["access_token"]).status_code, 404)
+        self.assertEqual(self.refresh(refreshed.json()["refresh_token"]).status_code, 400)
+
+    def test_old_native_totp_proof_is_valid_until_security_changes(self):
+        self.old_native_login(oauth_enabled=True, totp=True)
+        token = self.access_token()
+        self.assertEqual(self.list(token).status_code, 200)
+        form = self.form()
+        self.user.totp_secret = _generate_totp_secret()
+        self.user.save(update_fields=["totp_secret"])
+        self.assertEqual(self.form().status_code, 401)
+        self.assertEqual(self.approve(form).status_code, 401)
+        self.assertEqual(self.list(token).status_code, 404)
+
+    def test_legacy_totp_session_without_session_proof_requires_native_authentication(self):
+        self.old_native_login(oauth_enabled=False, totp=True)
+        self.assertTrue(self.browser.get("/api/v1/auth/session/", secure=True).json()["authenticated"])
+        self.assertEqual(self.form().status_code, 401)
+        self.assertFalse(OperatorOAuthGrant.objects.exists())
 
     def test_pending_totp_does_not_authorize_then_valid_login_does(self):
         self.user.totp_secret = _generate_totp_secret()

@@ -33,7 +33,7 @@ paths:
                   scopes: { type: array, items: { $ref: '#/components/schemas/Scope' } }
                   callback: { type: string, format: uri }
         '400': { description: 'Invalid authorization input, no automatic redirect' }
-        '401': { description: Native login or fresh TOTP-backed login required }
+        '401': { description: No usable native session or current session-level TOTP proof }
         '403': { description: Current membership or scopes do not permit authorization }
         '404': { description: Unavailable }
     post:

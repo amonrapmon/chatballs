@@ -126,8 +126,13 @@ all markers from the test access and error logs.
 The Chatballs SPA reuses native sign-in and TOTP on the consent route, then
 reloads the original request and shows the verified operator identity. The
 backend verifies the existing enabled client and exact redirect before
-returning the reauthentication prompt. Keep the existing freshness and consent
-limits. Rebuild both frontend and backend-app for this increment. The Portal
-companion RC can replace a recent expired state with a new one; it cannot
-exchange the expired transaction's code. Automatic registration of new
-operator clients and employee mappings is not enabled.
+returning the reauthentication prompt. A live personal session goes straight
+to explicit consent regardless of the last login time. A password-only native
+session predating the feature does not need an OAuth marker. For a TOTP account,
+the current secret must have been verified in that exact session; without that
+proof, or after expiry, revocation or a relevant security change, use native
+sign-in again. Trusted organization provisioning retains its separate recent
+login requirement. Consent, authorization code, token and employee approval
+lifetimes are unchanged. The Portal can replace a recent expired state with a
+new one; it cannot exchange the expired transaction's code. This policy update
+requires backend-app only and has no migrations or new configuration.

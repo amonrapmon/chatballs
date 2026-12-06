@@ -5,7 +5,7 @@ from time import time
 from urllib.parse import urlsplit
 
 from django.conf import settings
-from django.contrib.auth import HASH_SESSION_KEY, SESSION_KEY
+from django.contrib.auth import BACKEND_SESSION_KEY, HASH_SESSION_KEY, SESSION_KEY
 from django.contrib.sessions.models import Session
 from django.core.exceptions import ValidationError
 from django.utils import timezone
@@ -96,9 +96,21 @@ def valid_membership(membership, scopes):
     )
 
 
-def valid_login_data(membership, data, *, fresh=False):
+def _native_identity_matches(user, data):
     from chatballs.identity.auth.totp_utils import TOTP_SESSION_KEY
 
+    return (
+        user.is_active
+        and not user.must_change_password
+        and str(data.get(SESSION_KEY)) == str(user.pk)
+        and data.get(BACKEND_SESSION_KEY) in settings.AUTHENTICATION_BACKENDS
+        and constant_time_compare(str(data.get(HASH_SESSION_KEY, "")), user.get_session_auth_hash())
+        and TOTP_SESSION_KEY not in data
+    )
+
+
+def valid_login_data(membership, data, *, fresh=False):
+    """Explicit native login proof for management and trusted provisioning."""
     user = membership.user
     proof = data.get(LOGIN_AUTH_KEY)
     if not isinstance(proof, dict) or type(proof.get("at")) is not int:
@@ -110,12 +122,21 @@ def valid_login_data(membership, data, *, fresh=False):
     checked_otp = str(proof.get("totp", ""))
     correct_method = (bool(user.totp_secret) and constant_time_compare(checked_otp, _totp_fingerprint(user))
                       if needs_otp else not checked_otp)
-    return (
-        str(data.get(SESSION_KEY)) == str(user.pk)
-        and constant_time_compare(str(data.get(HASH_SESSION_KEY, "")), user.get_session_auth_hash())
-        and correct_method
-        and TOTP_SESSION_KEY not in data
-    )
+    return correct_method and _native_identity_matches(user, data)
+
+
+def valid_personal_session(membership, data):
+    """Personal consent and grants use a live native session, not a recent login.
+
+    Before Operator OAuth was enabled, native sessions did not record its login
+    proof. An authenticated password-only session does not need that marker.
+    A TOTP-enabled/required account still needs proof for the current secret
+    from this session; an account-level timestamp cannot prove it.
+    """
+    if LOGIN_AUTH_KEY in data:
+        return valid_login_data(membership, data)
+    user = membership.user
+    return not (user.totp_enabled or membership.totp_required) and _native_identity_matches(user, data)
 
 
 def trusted_client(client):
@@ -146,7 +167,7 @@ def live_session_expiry(grant, *, now=None):
         return None
     key = decrypt_secret(grant.session_reference)
     session = Session.objects.filter(session_key=key, expire_date__gt=now).first() if key else None
-    return session.expire_date if session and valid_login_data(member, session.get_decoded()) else None
+    return session.expire_date if session and valid_personal_session(member, session.get_decoded()) else None
 
 
 def grant_valid(grant):
