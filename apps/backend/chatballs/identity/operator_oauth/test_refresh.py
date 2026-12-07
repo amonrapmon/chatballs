@@ -36,7 +36,7 @@ class OAuthRefreshTests(OperatorOAuthFlowMixin, DomainEventTestBase):
                 self.assertEqual(self.send(grant["access_token"]).status_code, 404)
         family.refresh_from_db()
         self.assertEqual(family.rotations, 24)
-        self.assertEqual(OperatorOAuthRefresh.objects.filter(used_at__isnull=True).count(), 1)
+        self.assertEqual(OperatorOAuthRefresh.objects.count(), 0)
         self.assertFalse(OperatorOAuthRefresh.objects.filter(digest=grant["refresh_token"]).exists())
         self.assertIsNone(family.authorization_expires_at)
         with patch("django.utils.timezone.now", return_value=started + timedelta(days=14)):
@@ -62,6 +62,8 @@ class OAuthRefreshTests(OperatorOAuthFlowMixin, DomainEventTestBase):
         self.member.block()
         self.assertEqual(self.refresh(initial["refresh_token"]).status_code, 400)
         self.member.unblock()
+        self.assertEqual(self.refresh(initial["refresh_token"]).status_code, 400)
+        initial = self.issue()
         self.operator_app.enabled = False
         self.operator_app.save(update_fields=["enabled"])
         self.assertIn(self.refresh(initial["refresh_token"]).status_code, {400, 401})
@@ -109,3 +111,80 @@ class OAuthRefreshTests(OperatorOAuthFlowMixin, DomainEventTestBase):
         self.assertEqual(self.token(code).status_code, 400)
         self.assertTrue(OperatorOAuthGrant.objects.get().revoked)
         self.assertEqual(self.refresh(initial["refresh_token"]).status_code, 400)
+
+    def test_exact_operation_recovers_after_lost_response_then_original_access_has_expired(self):
+        initial = self.issue()
+        operation = "S" * 43
+        first = self.refresh(initial["refresh_token"], operation=operation)
+        again = self.refresh(initial["refresh_token"], operation=operation)
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(again.status_code, 200)
+        pair = first.json()
+        self.assertEqual(again.json()["refresh_token"], pair["refresh_token"])
+        self.assertEqual(again.json()["access_token"], pair["access_token"])
+        self.assertEqual(OperatorOAuthGrant.objects.get().rotations, 1)
+        self.assertEqual(OperatorOAuthRefresh.objects.count(), 0)
+        with patch("django.utils.timezone.now", return_value=timezone.now() + timedelta(days=1)):
+            recovered = self.refresh(initial["refresh_token"], operation=operation)
+            self.assertEqual(recovered.status_code, 200)
+            self.assertEqual(recovered.json()["expires_in"], 0)
+            self.assertEqual(self.refresh(recovered.json()["refresh_token"], operation="V" * 43).status_code, 200)
+
+    def test_other_operation_on_consumed_refresh_revokes(self):
+        initial = self.issue()
+        first = self.refresh(initial["refresh_token"], operation="S" * 43)
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(self.refresh(initial["refresh_token"], operation="V" * 43).status_code, 400)
+        self.assertEqual(self.list(first.json()["access_token"]).status_code, 404)
+
+    def test_client_revoke_after_rotation_is_idempotent_and_requires_matching_client(self):
+        import base64
+        from urllib.parse import urlencode
+
+        initial = self.issue()
+        pair = self.refresh(initial["refresh_token"], operation="S" * 43).json()
+        def revoke(secret):
+            basic = base64.b64encode(f"{self.operator_app.public_id}:{secret}".encode()).decode()
+            return self.partner.post(
+                self.exchange_url.replace("/token/", "/revoke/"),
+                urlencode({"token": initial["refresh_token"], "token_type_hint": "refresh_token"}),
+                content_type="application/x-www-form-urlencoded", HTTP_AUTHORIZATION=f"Basic {basic}", secure=True,
+            )
+        self.assertEqual(revoke("wrong" * 10).status_code, 401)
+        self.assertEqual(self.list(pair["access_token"]).status_code, 200)
+        self.assertEqual(revoke(self.secret).status_code, 200)
+        self.assertEqual(revoke(self.secret).status_code, 200)
+        self.assertEqual(self.list(pair["access_token"]).status_code, 404)
+        self.assertEqual(self.refresh(pair["refresh_token"]).status_code, 400)
+
+    @override_settings(CHATBALLS_OPERATOR_OAUTH_ABSOLUTE_SECONDS=7200, CHATBALLS_OPERATOR_OAUTH_IDLE_SECONDS=3600)
+    def test_configured_absolute_deadline_cannot_slide(self):
+        pair = self.issue()
+        family = OperatorOAuthGrant.objects.get()
+        self.assertEqual(family.authorization_expires_at - family.authorized_at, timedelta(hours=2))
+        with patch("django.utils.timezone.now", return_value=family.authorized_at + timedelta(minutes=55)):
+            self.assertEqual(self.refresh(pair["refresh_token"]).status_code, 200)
+        family.refresh_from_db()
+        self.assertEqual(family.authorization_expires_at - family.authorized_at, timedelta(hours=2))
+
+    def test_more_than_256_rotations_constant_storage(self):
+        pair = self.issue()
+        start = timezone.now()
+        cached_client = self.operator_app
+        cached_client.client_id = str(cached_client.public_id)
+
+        def test_client_password(secret, encoded):
+            # Keep validation behavior but avoid 257 repeated expensive hashes.
+            return secret == self.secret and encoded == cached_client.secret_hash
+
+        with patch("chatballs.identity.operator_oauth.protocol.check_password", side_effect=test_client_password):
+            for i in range(1, 259):
+                with patch("django.utils.timezone.now", return_value=start + timedelta(minutes=5 * i)):
+                    # Real rate limiting remains enabled; distinct synthetic minutes
+                    # match the spacing of five-minute access credentials.
+                    with patch("chatballs.identity.operator_oauth.views.time", return_value=start.timestamp() + 300 * i):
+                        result = self.refresh(pair["refresh_token"])
+                    self.assertEqual(result.status_code, 200)
+                    pair = result.json()
+        self.assertEqual(OperatorOAuthGrant.objects.get().rotations, 258)
+        self.assertEqual(OperatorOAuthRefresh.objects.count(), 0)

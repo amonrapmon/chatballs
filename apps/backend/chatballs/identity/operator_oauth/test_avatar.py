@@ -55,4 +55,10 @@ class OperatorAvatarTest(OperatorOAuthFlowMixin, DomainEventTestBase):
 
         self.browser.post("/api/v1/auth/logout/", {}, content_type="application/json",
                           secure=True, HTTP_X_CSRFTOKEN=self.csrf(), HTTP_ORIGIN="https://testserver")
+        self.assertEqual(fetch(self.organization.public_id, contact.pk, token).status_code, 200)
+        self.native_login()
+        self.assertEqual(self.browser.post(
+            self.connections_url, {"application": str(self.operator_app.public_id)},
+            secure=True, HTTP_X_CSRFTOKEN=self.csrf(), HTTP_ORIGIN="https://testserver",
+        ).status_code, 303)
         self.assertEqual(fetch(self.organization.public_id, contact.pk, token).status_code, 404)

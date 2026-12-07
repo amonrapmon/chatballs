@@ -70,6 +70,8 @@ class OperatorOAuthGrant(models.Model):
     client_revision = models.PositiveIntegerField()
     session_reference = models.TextField()
     security_stamp = models.CharField(max_length=64, blank=True, default="")
+    refresh_operation = models.CharField(max_length=64, blank=True, default="")
+    refresh_recovery_until = models.DateTimeField(null=True)
     consent_nonce = models.UUIDField(unique=True, editable=False)
     code_digest = models.CharField(max_length=64, unique=True, editable=False)
     code_expires_at = models.DateTimeField(db_index=True)

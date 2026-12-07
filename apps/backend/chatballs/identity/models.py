@@ -67,6 +67,7 @@ class HumanUser(AbstractUser):
     must_change_password = models.BooleanField(default=False)
     # «Последняя смена пароля» в карточке сотрудника (кадр E3).
     password_changed_at = models.DateTimeField(null=True, blank=True, db_default=None)
+    operator_oauth_epoch = models.PositiveBigIntegerField(default=0, db_default=0)
     totp_enabled = models.BooleanField(default=False)
     totp_secret = EncryptedCharField(max_length=255, blank=True)
     # Когда последний раз принимался код аутентификатора — подпись в карточке
@@ -191,6 +192,7 @@ class OrganizationMembership(models.Model):
     # Пустая строка допускается на уровне БД только для legacy-записей до backfill.
     position_title = models.CharField(max_length=POSITION_TITLE_MAX_LENGTH, blank=True, default="")
     phone = models.CharField(max_length=32, blank=True)
+    operator_oauth_epoch = models.PositiveBigIntegerField(default=0, db_default=0)
     totp_required = models.BooleanField(default=False)
     blocked_at = models.DateTimeField(null=True, blank=True)
     dismissed_at = models.DateTimeField(null=True, blank=True, default=None)

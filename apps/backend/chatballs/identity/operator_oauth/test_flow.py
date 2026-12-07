@@ -106,7 +106,7 @@ class OperatorOAuthFlowMixin:
             HTTP_AUTHORIZATION=f"Basic {authorization}", secure=True,
         )
 
-    def refresh(self, refresh_token, *, secret=None, **changes):
+    def refresh(self, refresh_token, *, secret=None, operation=None, **changes):
         authorization = base64.b64encode(
             f"{self.operator_app.public_id}:{secret or self.secret}".encode(),
         ).decode()
@@ -114,6 +114,7 @@ class OperatorOAuthFlowMixin:
         return self.partner.post(
             self.exchange_url, urlencode(body), content_type="application/x-www-form-urlencoded",
             HTTP_AUTHORIZATION=f"Basic {authorization}", secure=True,
+            **({"HTTP_IDEMPOTENCY_KEY": operation} if operation else {}),
         )
 
 
@@ -148,6 +149,7 @@ class OperatorOAuthFlowTests(OperatorOAuthFlowMixin, DomainEventTestBase):
             "protocol": "operator-oauth/1.2", "organization_id": str(self.organization.public_id),
             "client_id": str(self.operator_app.public_id), "redirect_uris": [CALLBACK],
             "scopes": [READ, SEND],
+            "refresh_recovery": True, "token_revocation": True,
         })
         foreign_url = reverse("operator-oauth-configuration", args=[self.foreign.public_id])
         self.assertEqual(self.partner.get(foreign_url, secure=True,

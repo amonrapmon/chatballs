@@ -80,6 +80,8 @@ paths:
                 required: [protocol, organization_id, client_id, redirect_uris, scopes]
                 properties:
                   protocol: { const: operator-oauth/1.2 }
+                  refresh_recovery: { type: boolean }
+                  token_revocation: { type: boolean }
                   organization_id: { type: string, format: uuid }
                   client_id: { type: string, format: uuid }
                   redirect_uris: { type: array, items: { type: string, format: uri } }
@@ -94,6 +96,12 @@ paths:
       operationId: operatorTokenExchange
       description: Confidential server-to-server only. No cookies, Origin, scope override or URL credentials. Every successful refresh atomically rotates both credentials and invalidates the previous access token. New grants survive native logout and expire after 90 days without refresh; explicit revocation, security fingerprint and current permissions remain enforced.
       security: [{ clientBasic: [] }]
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: For durable refresh only. Send a server-generated random operation identifier and reuse it only to recover that exact refresh operation. Treat it as sensitive.
+          schema: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
       requestBody:
         required: true
         content:
@@ -116,13 +124,14 @@ paths:
                     refresh_token: { type: string, pattern: '^cbopr_[A-Za-z0-9]{64}$' }
       responses:
         '200':
-          description: A short-lived token (no-store)
+          description: A short-lived token (no-store). For same-operation recovery, expires_in can be zero; rotate using the returned refresh token before accessing resources.
           content:
             application/json:
               schema:
                 type: object
                 required: [access_token, refresh_token, expires_in, token_type, scope, operator]
                 properties:
+                  durable_grant: { type: boolean }
                   access_token: { type: string }
                   refresh_token: { type: string }
                   expires_in: { type: integer, minimum: 0, maximum: 300 }
@@ -150,6 +159,29 @@ paths:
         '401': { description: Invalid client }
         '429': { description: Peer rate limit }
         '404': { description: Unavailable }
+  /api/v1/operator-oauth/{organization}/revoke/:
+    parameters: [{ $ref: '#/components/parameters/Organization' }]
+    post:
+      operationId: operatorTokenRevocation
+      description: RFC 7009 confidential revocation. TLS only; no Cookies, Origin, redirect or URL credentials. An authenticated current or consumed refresh token owned by this client revokes the whole family. A current access token also revokes its family.
+      security: [{ clientBasic: [] }]
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [token]
+              properties:
+                token: { type: string, maxLength: 128 }
+                token_type_hint: { type: string }
+      responses:
+        '200': { description: Revoked, already inactive, unknown or not owned by the authenticated client (no-store) }
+        '400': { description: Invalid request }
+        '401': { description: Invalid client }
+        '404': { description: Unavailable }
+        '429': { description: Peer rate limit; retain the token and retry after backoff }
   /api/v1/operator-oauth/{organization}/connections/:
     parameters: [{ $ref: '#/components/parameters/Organization' }]
     get:

@@ -1,6 +1,7 @@
 """OAuth scopes are an allowlist, not a second role policy."""
 
 import re
+from datetime import timedelta
 from time import time
 from urllib.parse import urlsplit
 
@@ -21,7 +22,13 @@ ACCESS_TTL = 300
 AUTHORIZATION_TTL = 12 * 60 * 60
 REFRESH_IDLE_TTL = 30 * 60
 MAX_ROTATIONS = 256  # legacy session-bound grants only
-DURABLE_IDLE_TTL = 90 * 24 * 60 * 60
+
+
+def durable_deadlines(now, authorized_at):
+    idle = now + timedelta(seconds=settings.CHATBALLS_OPERATOR_OAUTH_IDLE_SECONDS)
+    maximum = settings.CHATBALLS_OPERATOR_OAUTH_ABSOLUTE_SECONDS
+    absolute = authorized_at + timedelta(seconds=maximum) if maximum else None
+    return (min(idle, absolute) if absolute else idle), absolute
 READ = "conversations:read"
 SEND = "messages:send"
 REALTIME = "conversations:realtime"
@@ -153,7 +160,8 @@ def security_stamp(membership):
     """Fingerprint current security credentials without retaining their values."""
     user = membership.user
     parts = (str(membership.pk), str(user.pk), user.get_session_auth_hash(),
-             _totp_fingerprint(user), str(user.totp_enabled), str(membership.totp_required))
+             _totp_fingerprint(user), str(user.totp_enabled), str(membership.totp_required),
+             str(user.operator_oauth_epoch), str(membership.operator_oauth_epoch))
     return salted_hmac("chatballs.operator-oauth.security.v1", "|".join(parts), algorithm="sha256").hexdigest()
 
 

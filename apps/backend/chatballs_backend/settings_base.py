@@ -462,3 +462,11 @@ LOGGING = {
     "root": {"handlers": ["console"], "level": "INFO"},
     "loggers": {"oauthlib": {"handlers": [], "propagate": False, "level": "CRITICAL"}},
 }
+
+# Durable Operator OAuth. Zero absolute lifetime means no absolute deadline.
+CHATBALLS_OPERATOR_OAUTH_IDLE_SECONDS = int(os.environ.get("CHATBALLS_OPERATOR_OAUTH_IDLE_SECONDS", "7776000"))
+CHATBALLS_OPERATOR_OAUTH_ABSOLUTE_SECONDS = int(os.environ.get("CHATBALLS_OPERATOR_OAUTH_ABSOLUTE_SECONDS", "0"))
+if CHATBALLS_OPERATOR_OAUTH_IDLE_SECONDS < 300 or (
+    0 < CHATBALLS_OPERATOR_OAUTH_ABSOLUTE_SECONDS < 300 or CHATBALLS_OPERATOR_OAUTH_ABSOLUTE_SECONDS < 0
+):
+    raise ImproperlyConfigured("Invalid Operator OAuth lifetime policy")
