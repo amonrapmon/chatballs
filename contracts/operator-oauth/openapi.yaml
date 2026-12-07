@@ -92,7 +92,7 @@ paths:
     parameters: [{ $ref: '#/components/parameters/Organization' }]
     post:
       operationId: operatorTokenExchange
-      description: Confidential server-to-server only. No cookies, Origin, scope override or URL credentials. Every successful refresh atomically rotates both credentials and invalidates the previous access token.
+      description: Confidential server-to-server only. No cookies, Origin, scope override or URL credentials. Every successful refresh atomically rotates both credentials and invalidates the previous access token. New grants survive native logout and expire after 90 days without refresh; explicit revocation, security fingerprint and current permissions remain enforced.
       security: [{ clientBasic: [] }]
       requestBody:
         required: true

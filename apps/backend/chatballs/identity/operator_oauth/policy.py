@@ -76,7 +76,7 @@ def mark_native_login(request, *, totp: bool):
 
 
 def _totp_fingerprint(user):
-    return salted_hmac("chatballs.operator-oauth.totp", user.totp_secret, algorithm="sha256").hexdigest()
+    return salted_hmac("chatballs.operator-oauth.totp", user.totp_secret or "", algorithm="sha256").hexdigest()
 
 
 def session_fingerprint(session_key):
@@ -128,7 +128,7 @@ def valid_login_data(membership, data, *, fresh=False):
 
 
 def valid_personal_session(membership, data):
-    """Personal consent and grants use a live native session, not a recent login.
+    """Personal consent and legacy grants use a live native session, not a recent login.
 
     Before Operator OAuth was enabled, native sessions did not record its login
     proof. An authenticated password-only session does not need that marker.
