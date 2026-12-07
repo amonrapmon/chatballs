@@ -69,6 +69,7 @@ class OperatorOAuthGrant(models.Model):
     membership = models.ForeignKey("identity.OrganizationMembership", on_delete=models.CASCADE)
     client_revision = models.PositiveIntegerField()
     session_reference = models.TextField()
+    security_stamp = models.CharField(max_length=64, blank=True, default="")
     consent_nonce = models.UUIDField(unique=True, editable=False)
     code_digest = models.CharField(max_length=64, unique=True, editable=False)
     code_expires_at = models.DateTimeField(db_index=True)
@@ -81,7 +82,7 @@ class OperatorOAuthGrant(models.Model):
     authorized_at = models.DateTimeField(null=True)
     authorization_expires_at = models.DateTimeField(null=True, db_index=True)
     idle_expires_at = models.DateTimeField(null=True, db_index=True)
-    rotations = models.PositiveSmallIntegerField(default=0)
+    rotations = models.PositiveBigIntegerField(default=0)
 
     def __str__(self):
         return str(self.pk)

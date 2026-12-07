@@ -39,7 +39,7 @@ AUTH_FIELDS = frozenset({"client_id", "redirect_uri", "response_type", "scope", 
                          "code_challenge", "code_challenge_method"})
 TOKEN_FIELDS = frozenset({"grant_type", "code", "redirect_uri", "code_verifier"})
 REFRESH_FIELDS = frozenset({"grant_type", "refresh_token"})
-SIGNING_SALT = "chatballs.operator-oauth.consent.v1"
+SIGNING_SALT = "chatballs.operator-oauth.consent.v2"
 AUTH_URI = "https://operator-oauth.invalid/authorize"
 TOKEN_URI = "https://operator-oauth.invalid/token"
 

@@ -25,10 +25,12 @@ from chatballs.identity.operator_oauth.policy import (
     AUTHORIZATION_TTL,
     CHALLENGE,
     CODE_TTL,
+    DURABLE_IDLE_TTL,
     MAX_ROTATIONS,
     REFRESH_IDLE_TTL,
     STATE,
     live_session_expiry,
+    security_stamp,
     trusted_client,
 )
 
@@ -88,6 +90,7 @@ class OperatorValidator(RequestValidator):
             membership=member,
             client_revision=request.client.revision,
             session_reference=encrypt_secret(browser_session),
+            security_stamp=security_stamp(member),
             consent_nonce=nonce,
             code_digest=digest(code["code"]),
             code_expires_at=timezone.now() + timedelta(seconds=CODE_TTL),
@@ -124,7 +127,8 @@ class OperatorValidator(RequestValidator):
                    .select_related("client", "membership__user").filter(
                        organization_id=self.organization_id, client_id=client.pk, code_digest=digest(code),
                    ).filter(Q(code_expires_at__gt=now) | Q(token_expires_at__gt=now)
-                            | Q(authorization_expires_at__gt=now, idle_expires_at__gt=now)).first())
+                            | Q(authorization_expires_at__gt=now, idle_expires_at__gt=now)
+                            | (Q(idle_expires_at__gt=now) & ~Q(security_stamp=""))).first())
         if receipt is None:
             return False
         self.source_expiry = live_session_expiry(receipt)
@@ -163,7 +167,7 @@ class OperatorValidator(RequestValidator):
         receipt = (OperatorOAuthGrant.objects.select_for_update(of=("self",))
                    .select_related("client", "membership__user")
                    .filter(pk=grant_id, client_id=client.pk, organization_id=self.organization_id).first())
-        if receipt is None or receipt.authorization_expires_at is None:
+        if receipt is None or receipt.authorized_at is None:
             return False
         self.receipt = receipt
         self.source_expiry = live_session_expiry(receipt)
@@ -175,7 +179,7 @@ class OperatorValidator(RequestValidator):
         if refresh.used_at is not None:
             self._revoke_replay("identity.operator_oauth_refresh_reused")
             return False
-        if receipt.rotations >= MAX_ROTATIONS:
+        if not receipt.security_stamp and receipt.rotations >= MAX_ROTATIONS:
             return False
         self.refresh_receipt = refresh
         request.user = receipt.membership.user
@@ -190,6 +194,8 @@ class OperatorValidator(RequestValidator):
 
     def access_lifetime(self, request):
         now = timezone.now()
+        if self.receipt.security_stamp:
+            return ACCESS_TTL
         ends = [now + timedelta(seconds=ACCESS_TTL), self.source_expiry]
         if self.receipt.authorization_expires_at is not None:
             ends.append(self.receipt.authorization_expires_at)
@@ -200,19 +206,27 @@ class OperatorValidator(RequestValidator):
         now = timezone.now()
         if self.refresh_receipt is None:
             receipt.authorized_at = now
-            receipt.authorization_expires_at = min(self.source_expiry, now + timedelta(seconds=AUTHORIZATION_TTL))
+            if receipt.security_stamp:
+                receipt.authorization_expires_at = None
+                receipt.session_reference = ""
+            else:
+                receipt.authorization_expires_at = min(self.source_expiry, now + timedelta(seconds=AUTHORIZATION_TTL))
         else:
             self.refresh_receipt.used_at = now
             self.refresh_receipt.save(update_fields=["used_at"])
             receipt.rotations += 1
-        receipt.idle_expires_at = min(self.source_expiry, receipt.authorization_expires_at,
-                                      now + timedelta(seconds=REFRESH_IDLE_TTL))
+        if receipt.security_stamp:
+            receipt.idle_expires_at = now + timedelta(seconds=DURABLE_IDLE_TTL)
+            receipt.token_expires_at = now + timedelta(seconds=token["expires_in"])
+        else:
+            receipt.idle_expires_at = min(self.source_expiry, receipt.authorization_expires_at,
+                                          now + timedelta(seconds=REFRESH_IDLE_TTL))
+            receipt.token_expires_at = min(self.source_expiry, receipt.authorization_expires_at,
+                                           now + timedelta(seconds=token["expires_in"]))
         receipt.token_digest = digest(token["access_token"])
-        receipt.token_expires_at = min(self.source_expiry, receipt.authorization_expires_at,
-                                       now + timedelta(seconds=token["expires_in"]))
         receipt.save(update_fields=[
             "authorized_at", "authorization_expires_at", "idle_expires_at", "rotations",
-            "token_digest", "token_expires_at",
+            "token_digest", "token_expires_at", "session_reference",
         ])
         OperatorOAuthRefresh.objects.create(
             organization_id=self.organization_id, grant=receipt, digest=digest(token["refresh_token"]),

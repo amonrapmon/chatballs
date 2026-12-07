@@ -20,7 +20,8 @@ CODE_TTL = 60
 ACCESS_TTL = 300
 AUTHORIZATION_TTL = 12 * 60 * 60
 REFRESH_IDLE_TTL = 30 * 60
-MAX_ROTATIONS = 256
+MAX_ROTATIONS = 256  # legacy session-bound grants only
+DURABLE_IDLE_TTL = 90 * 24 * 60 * 60
 READ = "conversations:read"
 SEND = "messages:send"
 REALTIME = "conversations:realtime"
@@ -148,7 +149,16 @@ def trusted_client(client):
     return TrustedPortalInstallation.objects.filter(pk=client.provision_installation_id, enabled=True).exists()
 
 
+def security_stamp(membership):
+    """Fingerprint current security credentials without retaining their values."""
+    user = membership.user
+    parts = (str(membership.pk), str(user.pk), user.get_session_auth_hash(),
+             _totp_fingerprint(user), str(user.totp_enabled), str(membership.totp_required))
+    return salted_hmac("chatballs.operator-oauth.security.v1", "|".join(parts), algorithm="sha256").hexdigest()
+
+
 def live_session_expiry(grant, *, now=None):
+    """Return the usable deadline; only unexchanged/legacy grants need a browser."""
     now = now or timezone.now()
     client = grant.client
     member = grant.membership
@@ -161,10 +171,16 @@ def live_session_expiry(grant, *, now=None):
         and grant.redirect_uri in client.redirect_uris
         and set(grant.scopes).issubset(client.scopes)
         and valid_membership(member, grant.scopes)
-        and bool(grant.session_reference)
         and (grant.authorization_expires_at is None or grant.authorization_expires_at > now)
         and (grant.idle_expires_at is None or grant.idle_expires_at > now)
     ):
+        return None
+    if grant.security_stamp:
+        if not constant_time_compare(grant.security_stamp, security_stamp(member)):
+            return None
+        if grant.authorized_at is not None:
+            return grant.idle_expires_at
+    if not grant.session_reference:
         return None
     key = decrypt_secret(grant.session_reference)
     session = Session.objects.filter(session_key=key, expire_date__gt=now).first() if key else None

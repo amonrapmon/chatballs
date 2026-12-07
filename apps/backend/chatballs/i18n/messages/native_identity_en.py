@@ -90,7 +90,7 @@ MESSAGES = {
     "identity.operator_oauth_title": "Connect an operator application",
     "identity.operator_oauth_login_required": "Sign in to Chatballs again, then reopen the application’s access request.",
     "identity.operator_oauth_open_chatballs": "Open Chatballs",
-    "identity.operator_oauth_grant_description": "This application requests access in your name in this organization.",
+    "identity.operator_oauth_grant_description": "This application requests ongoing access in your name in this organization. Signing out of Chatballs does not disconnect it. You can revoke access in your profile; authorization expires after 90 days without a refresh.",
     "identity.operator_oauth_callback": "Return address:",
     "identity.operator_oauth_allow": "Allow access",
     "identity.operator_oauth_deny": "Deny access",

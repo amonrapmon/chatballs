@@ -11,7 +11,8 @@ def current_grants(organization_id, **filters):
             .filter(organization_id=organization_id, revoked=False, client__enabled=True,
                     client_revision=F("client__revision"), token_digest__isnull=False, **filters)
             .filter(Q(idle_expires_at__gt=now, authorization_expires_at__gt=now)
-                    | Q(authorization_expires_at__isnull=True, token_expires_at__gt=now))
+                    | Q(authorization_expires_at__isnull=True, token_expires_at__gt=now, security_stamp="")
+                    | (Q(idle_expires_at__gt=now) & ~Q(security_stamp="")))
             .order_by("-authorized_at", "-pk"))
     # Bound per-request credential-state queries; no unbounded scan of operator sessions.
     return [grant for grant in rows[:100] if grant_valid(grant)]

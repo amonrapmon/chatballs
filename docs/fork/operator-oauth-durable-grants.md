@@ -1,0 +1,5 @@
+# Durable operator authorizations (RC2 design / review)
+
+New explicit consent authorizes an account, not its browser. The initial authorization code still requires the live native session and PKCE. After exchange, access tokens remain five minutes, refresh rotation remains one-time, the source session reference is discarded, and the security stamp binds current password/TOTP and membership policy. New grants have no absolute or rotation-count deadline; they expire after 90 days without successful refresh. Existing grants are not promoted. Logout is distinct from disconnect. The existing tenant, client revision, trust and capability checks remain.
+
+Release gates: real PostgreSQL runtime-role migrations and refresh/replay tests, account security transitions (including block/unblock and password/TOTP changes), current_grants/pruning, WebSocket rotation, companion Portal migration and two-device/browser acceptance. Review durable audit/refresh-receipt growth and revocation from external BFF; the current local disconnect is not a remote revocation endpoint. Do not deploy or upstream until those gates are satisfied.

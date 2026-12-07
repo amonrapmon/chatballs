@@ -56,7 +56,7 @@ class Command(BaseCommand):
                 now = timezone.now()
                 count, _ = OperatorOAuthGrant.objects.filter(organization=organization).filter(
                     Q(token_expires_at__isnull=True, code_expires_at__lte=now)
-                    | Q(authorization_expires_at__isnull=True, token_expires_at__lte=now)
+                    | Q(authorization_expires_at__isnull=True, token_expires_at__lte=now, security_stamp="")
                     | Q(authorization_expires_at__lte=now) | Q(idle_expires_at__lte=now),
                 ).delete()
             self.stdout.write(f"Pruned {count} expired credential receipts.")

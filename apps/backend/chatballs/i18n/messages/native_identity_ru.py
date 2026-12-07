@@ -90,7 +90,7 @@ MESSAGES = {
     "identity.operator_oauth_title": "Подключение операторского приложения",
     "identity.operator_oauth_login_required": "Войдите в Chatballs заново и повторно откройте запрос приложения.",
     "identity.operator_oauth_open_chatballs": "Открыть Chatballs",
-    "identity.operator_oauth_grant_description": "Приложение запрашивает доступ от вашего имени в этой организации.",
+    "identity.operator_oauth_grant_description": "Приложение запрашивает постоянный доступ от вашего имени в этой организации. Выход из Chatballs не отключает приложение. Доступ можно отозвать в профиле; после 90 дней без обновления разрешение истекает.",
     "identity.operator_oauth_callback": "Адрес возврата:",
     "identity.operator_oauth_allow": "Предоставить доступ",
     "identity.operator_oauth_deny": "Отказать",
