@@ -28,8 +28,16 @@ from chatballs.identity.operator_oauth.policy import (
     MAX_ROTATIONS,
     REFRESH_IDLE_TTL,
     STATE,
+    durable_deadlines,
     live_session_expiry,
+    security_stamp,
     trusted_client,
+)
+from chatballs.identity.operator_oauth.rotation import (
+    access_token,
+    authenticate_refresh,
+    recover,
+    refresh_token,
 )
 
 
@@ -51,9 +59,13 @@ def client_for(organization_id, client_id):
 
 
 class OperatorValidator(RequestValidator):
-    def __init__(self, organization_id, *, consent=None):
+    def __init__(self, organization_id, *, consent=None, operation=None):
         self.organization_id = organization_id
         self.consent = consent
+        self.operation = operation
+        self.recovered = None
+        self.grant_failure = None
+        self.refreshing = False
         self.receipt = None
         self.refresh_receipt = None
         self.source_expiry = None
@@ -88,6 +100,7 @@ class OperatorValidator(RequestValidator):
             membership=member,
             client_revision=request.client.revision,
             session_reference=encrypt_secret(browser_session),
+            security_stamp=security_stamp(member),
             consent_nonce=nonce,
             code_digest=digest(code["code"]),
             code_expires_at=timezone.now() + timedelta(seconds=CODE_TTL),
@@ -124,7 +137,8 @@ class OperatorValidator(RequestValidator):
                    .select_related("client", "membership__user").filter(
                        organization_id=self.organization_id, client_id=client.pk, code_digest=digest(code),
                    ).filter(Q(code_expires_at__gt=now) | Q(token_expires_at__gt=now)
-                            | Q(authorization_expires_at__gt=now, idle_expires_at__gt=now)).first())
+                            | Q(authorization_expires_at__gt=now, idle_expires_at__gt=now)
+                            | (Q(idle_expires_at__gt=now) & ~Q(security_stamp=""))).first())
         if receipt is None:
             return False
         self.source_expiry = live_session_expiry(receipt)
@@ -153,34 +167,73 @@ class OperatorValidator(RequestValidator):
             object_type="OperatorOAuthClient", object_id=str(receipt.client.public_id),
         )
 
-    def validate_refresh_token(self, refresh_token, client, request):
-        filters = {"organization_id": self.organization_id, "digest": digest(refresh_token)}
-        grant_id = (OperatorOAuthRefresh.objects.filter(**filters, grant__client_id=client.pk)
-                    .values_list("grant_id", flat=True).first())
-        if grant_id is None:
-            return False
-        # The family lock also serializes the authorization-code replay and operator revoke.
-        receipt = (OperatorOAuthGrant.objects.select_for_update(of=("self",))
-                   .select_related("client", "membership__user")
-                   .filter(pk=grant_id, client_id=client.pk, organization_id=self.organization_id).first())
-        if receipt is None or receipt.authorization_expires_at is None:
+    def locked_family(self, client, family):
+        return (OperatorOAuthGrant.objects.select_for_update(of=("self",))
+                .select_related("client", "membership__user")
+                .filter(pk=family, client_id=client.pk, organization_id=self.organization_id).first())
+
+    def validate_refresh_token(self, token, client, request):
+        signed = authenticate_refresh(client, token)
+        if signed is not None:
+            family, generation = signed
+        else:
+            family = (OperatorOAuthRefresh.objects.filter(
+                organization_id=self.organization_id, digest=digest(token), grant__client_id=client.pk,
+            ).values_list("grant_id", flat=True).first())
+            if family is None:
+                return False
+            generation = None
+        receipt = self.locked_family(client, family)
+        if receipt is None or receipt.authorized_at is None:
             return False
         self.receipt = receipt
-        self.source_expiry = live_session_expiry(receipt)
+        now = timezone.now()
+        self.source_expiry = live_session_expiry(receipt, now=now)
         if self.source_expiry is None:
+            if generation is not None and generation <= receipt.rotations and (
+                receipt.revoked or (receipt.idle_expires_at and receipt.idle_expires_at > now
+                                   and (not receipt.authorization_expires_at or receipt.authorization_expires_at > now))
+            ):
+                self.grant_failure = "revoked"
             return False
-        refresh = OperatorOAuthRefresh.objects.filter(**filters, grant_id=receipt.pk).first()
-        if refresh is None:
-            return False
-        if refresh.used_at is not None:
-            self._revoke_replay("identity.operator_oauth_refresh_reused")
-            return False
-        if receipt.rotations >= MAX_ROTATIONS:
-            return False
-        self.refresh_receipt = refresh
+        if generation is not None:
+            if not receipt.security_stamp or generation > receipt.rotations:
+                return False
+            if generation < receipt.rotations:
+                if (self.operation and generation + 1 == receipt.rotations
+                        and receipt.refresh_operation == digest(self.operation)
+                        and receipt.refresh_recovery_until and receipt.refresh_recovery_until > timezone.now()):
+                    self.recovered = recover(receipt, self.operation)
+                else:
+                    self._revoke_replay("identity.operator_oauth_refresh_reused")
+                # The view returns a recovered result only after full confidential authentication.
+                return False
+        else:
+            refresh = OperatorOAuthRefresh.objects.filter(
+                organization_id=self.organization_id, digest=digest(token), grant_id=receipt.pk,
+            ).first()
+            if refresh is None or self.operation:
+                return False
+            if refresh.used_at is not None:
+                self._revoke_replay("identity.operator_oauth_refresh_reused")
+                return False
+            if receipt.rotations >= MAX_ROTATIONS:
+                return False
+            self.refresh_receipt = refresh
+        self.refreshing = True
         request.user = receipt.membership.user
         request.scopes = receipt.scopes
         return True
+
+    def grant_access_token(self, request):
+        if self.receipt.security_stamp and self.refreshing and self.operation:
+            return access_token(self.receipt, self.receipt.rotations + 1, self.operation)
+        return "cbop_" + generate_token(48)
+
+    def grant_refresh_token(self, request):
+        if self.receipt.security_stamp:
+            return refresh_token(self.receipt.client, self.receipt.pk, self.receipt.rotations + int(self.refreshing))
+        return "cbopr_" + generate_token(64)
 
     def get_original_scopes(self, refresh_token, request):
         return self.receipt.scopes
@@ -190,6 +243,9 @@ class OperatorValidator(RequestValidator):
 
     def access_lifetime(self, request):
         now = timezone.now()
+        if self.receipt.security_stamp:
+            idle, _ = durable_deadlines(now, self.receipt.authorized_at or now)
+            return max(0, int(min(ACCESS_TTL, (idle - now).total_seconds())))
         ends = [now + timedelta(seconds=ACCESS_TTL), self.source_expiry]
         if self.receipt.authorization_expires_at is not None:
             ends.append(self.receipt.authorization_expires_at)
@@ -198,31 +254,44 @@ class OperatorValidator(RequestValidator):
     def save_bearer_token(self, token, request):
         receipt = self.receipt
         now = timezone.now()
-        if self.refresh_receipt is None:
+        if not self.refreshing:
             receipt.authorized_at = now
-            receipt.authorization_expires_at = min(self.source_expiry, now + timedelta(seconds=AUTHORIZATION_TTL))
+            if receipt.security_stamp:
+                receipt.session_reference = ""
+            else:
+                receipt.authorization_expires_at = min(self.source_expiry, now + timedelta(seconds=AUTHORIZATION_TTL))
         else:
-            self.refresh_receipt.used_at = now
-            self.refresh_receipt.save(update_fields=["used_at"])
+            if self.refresh_receipt is not None:
+                self.refresh_receipt.used_at = now
+                self.refresh_receipt.save(update_fields=["used_at"])
             receipt.rotations += 1
-        receipt.idle_expires_at = min(self.source_expiry, receipt.authorization_expires_at,
-                                      now + timedelta(seconds=REFRESH_IDLE_TTL))
+        if receipt.security_stamp:
+            receipt.idle_expires_at, receipt.authorization_expires_at = durable_deadlines(now, receipt.authorized_at)
+            receipt.token_expires_at = min(receipt.idle_expires_at, now + timedelta(seconds=token["expires_in"]))
+            receipt.refresh_operation = digest(self.operation) if self.refreshing and self.operation else ""
+            receipt.refresh_recovery_until = (
+                min(receipt.idle_expires_at, now + timedelta(days=7)) if receipt.refresh_operation else None
+            )
+        else:
+            receipt.idle_expires_at = min(self.source_expiry, receipt.authorization_expires_at,
+                                          now + timedelta(seconds=REFRESH_IDLE_TTL))
+            receipt.token_expires_at = min(self.source_expiry, receipt.authorization_expires_at,
+                                           now + timedelta(seconds=token["expires_in"]))
         receipt.token_digest = digest(token["access_token"])
-        receipt.token_expires_at = min(self.source_expiry, receipt.authorization_expires_at,
-                                       now + timedelta(seconds=token["expires_in"]))
         receipt.save(update_fields=[
             "authorized_at", "authorization_expires_at", "idle_expires_at", "rotations",
-            "token_digest", "token_expires_at",
+            "token_digest", "token_expires_at", "session_reference", "refresh_operation", "refresh_recovery_until",
         ])
-        OperatorOAuthRefresh.objects.create(
-            organization_id=self.organization_id, grant=receipt, digest=digest(token["refresh_token"]),
-        )
-        record_audit_event(
-            action=("identity.operator_oauth_token_refreshed" if self.refresh_receipt
-                    else "identity.operator_oauth_token_issued"), actor=request.user,
-            organization=receipt.organization, object_type="OperatorOAuthClient",
-            object_id=str(receipt.client.public_id), payload={"scopes": receipt.scopes},
-        )
+        if not receipt.security_stamp:
+            OperatorOAuthRefresh.objects.create(
+                organization_id=self.organization_id, grant=receipt, digest=digest(token["refresh_token"]),
+            )
+        if not self.refreshing:
+            record_audit_event(
+                action="identity.operator_oauth_token_issued", actor=request.user,
+                organization=receipt.organization, object_type="OperatorOAuthClient",
+                object_id=str(receipt.client.public_id), payload={"scopes": receipt.scopes},
+            )
 
     def invalidate_authorization_code(self, client_id, code, request):
         # The token digest marks it consumed. Keep the receipt just long enough to
@@ -238,8 +307,8 @@ class OperatorValidator(RequestValidator):
 def create_server(validator):
     server = WebApplicationServer(
         validator, token_expires_in=validator.access_lifetime,
-        token_generator=lambda request: "cbop_" + generate_token(48),
-        refresh_token_generator=lambda request: "cbopr_" + generate_token(64),
+        token_generator=validator.grant_access_token,
+        refresh_token_generator=validator.grant_refresh_token,
     )
     server.auth_grant.refresh_token = True
     server.auth_grant.custom_validators.pre_auth.append(_strict_authorization)

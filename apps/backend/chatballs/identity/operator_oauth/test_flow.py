@@ -106,7 +106,7 @@ class OperatorOAuthFlowMixin:
             HTTP_AUTHORIZATION=f"Basic {authorization}", secure=True,
         )
 
-    def refresh(self, refresh_token, *, secret=None, **changes):
+    def refresh(self, refresh_token, *, secret=None, operation=None, **changes):
         authorization = base64.b64encode(
             f"{self.operator_app.public_id}:{secret or self.secret}".encode(),
         ).decode()
@@ -114,6 +114,7 @@ class OperatorOAuthFlowMixin:
         return self.partner.post(
             self.exchange_url, urlencode(body), content_type="application/x-www-form-urlencoded",
             HTTP_AUTHORIZATION=f"Basic {authorization}", secure=True,
+            **({"HTTP_IDEMPOTENCY_KEY": operation} if operation else {}),
         )
 
 
@@ -148,6 +149,7 @@ class OperatorOAuthFlowTests(OperatorOAuthFlowMixin, DomainEventTestBase):
             "protocol": "operator-oauth/1.2", "organization_id": str(self.organization.public_id),
             "client_id": str(self.operator_app.public_id), "redirect_uris": [CALLBACK],
             "scopes": [READ, SEND],
+            "refresh_recovery": True, "token_revocation": True,
         })
         foreign_url = reverse("operator-oauth-configuration", args=[self.foreign.public_id])
         self.assertEqual(self.partner.get(foreign_url, secure=True,
@@ -225,7 +227,7 @@ class OperatorOAuthFlowTests(OperatorOAuthFlowMixin, DomainEventTestBase):
         self.assertEqual(self.token(code).status_code, 400)
         self.assertEqual(self.list(token).status_code, 404)
 
-    def test_revoke_block_expire_and_native_logout(self):
+    def test_revoke_block_expire_and_native_logout_preserves_durable_grant(self):
         self.native_login()
         token = self.access_token(self.params | {"scope": READ})
         self.assertEqual(self.list(token).status_code, 200)
@@ -245,7 +247,7 @@ class OperatorOAuthFlowTests(OperatorOAuthFlowMixin, DomainEventTestBase):
         token = self.access_token()
         self.browser.post("/api/v1/auth/logout/", {}, content_type="application/json",
                           secure=True, HTTP_X_CSRFTOKEN=self.csrf(), HTTP_ORIGIN="https://testserver")
-        self.assertEqual(self.list(token).status_code, 404)
+        self.assertEqual(self.list(token).status_code, 200)
 
     def test_consent_csrf_browser_binding_and_disable(self):
         self.native_login()
@@ -348,8 +350,8 @@ class OperatorOAuthFlowTests(OperatorOAuthFlowMixin, DomainEventTestBase):
         self.assertNotIn(LOGIN_AUTH_KEY, Session.objects.get(session_key=session_key).get_decoded())
         Session.objects.filter(session_key=session_key).update(expire_date=timezone.now())
         self.assertEqual(self.form().status_code, 401)
-        self.assertEqual(self.list(refreshed.json()["access_token"]).status_code, 404)
-        self.assertEqual(self.refresh(refreshed.json()["refresh_token"]).status_code, 400)
+        self.assertEqual(self.list(refreshed.json()["access_token"]).status_code, 200)
+        self.assertEqual(self.refresh(refreshed.json()["refresh_token"]).status_code, 200)
 
     def test_old_native_totp_proof_is_valid_until_security_changes(self):
         self.old_native_login(oauth_enabled=True, totp=True)

@@ -30,7 +30,7 @@ export const operatorOAuthEn = {
   "operatorOAuth.contactReference": "Read contact references and verified phone numbers",
   "operatorOAuth.realtime": "Receive conversation updates",
   "operatorOAuth.consent": "Connect an operator application",
-  "operatorOAuth.limits": "The application can act only in this organization, while your original session and permissions are valid.",
+  "operatorOAuth.limits": "The application receives ongoing access in this organization within your permissions. Signing out of Chatballs does not disconnect it. Revoke access in your profile; authorization can expire after inactivity.",
   "operatorOAuth.login": "Confirm your identity to connect. After signing in, you will return to this request.",
   "operatorOAuth.signIn": "Sign in to Chatballs",
   "operatorOAuth.signedInAs": "Signed in as:",

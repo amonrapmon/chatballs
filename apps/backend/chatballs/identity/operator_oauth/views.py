@@ -32,6 +32,8 @@ from chatballs.identity.operator_oauth.policy import (
 )
 from chatballs.identity.operator_oauth.protocol import OperatorValidator, create_server
 from chatballs.identity.operator_oauth.queries import current_grants
+from chatballs.identity.operator_oauth.revocation import revoke_family
+from chatballs.identity.operator_oauth.rotation import OPERATION
 from chatballs.tenancy.database import tenant_atomic
 from chatballs.tenancy.lookup import organization_by_public_id
 
@@ -39,7 +41,7 @@ AUTH_FIELDS = frozenset({"client_id", "redirect_uri", "response_type", "scope", 
                          "code_challenge", "code_challenge_method"})
 TOKEN_FIELDS = frozenset({"grant_type", "code", "redirect_uri", "code_verifier"})
 REFRESH_FIELDS = frozenset({"grant_type", "refresh_token"})
-SIGNING_SALT = "chatballs.operator-oauth.consent.v1"
+SIGNING_SALT = "chatballs.operator-oauth.consent.v2"
 AUTH_URI = "https://operator-oauth.invalid/authorize"
 TOKEN_URI = "https://operator-oauth.invalid/token"
 
@@ -226,6 +228,8 @@ def configuration(request, organization_id):
         client = credentials.client
         return _protect(JsonResponse({
             "protocol": "operator-oauth/1.2",
+            "refresh_recovery": True,
+            "token_revocation": True,
             "organization_id": str(organization.public_id),
             "client_id": str(client.public_id),
             "redirect_uris": client.redirect_uris,
@@ -253,18 +257,28 @@ def exchange(request, organization_id):
         valid = values and REFRESH_TOKEN.fullmatch(values["refresh_token"])
     else:
         return _protect(JsonResponse({"error": "unsupported_grant_type"}, status=400))
+    operation = request.headers.get("Idempotency-Key")
+    if operation is not None and (grant_type != "refresh_token" or not OPERATION.fullmatch(operation)):
+        valid = False
     if not valid:
         return _protect(JsonResponse({"error": "invalid_request"}, status=400))
     with tenant_atomic(organization.pk):
-        validator = OperatorValidator(organization.pk)
+        validator = OperatorValidator(organization.pk, operation=operation)
         server = create_server(validator)
         headers, body, status = server.create_token_response(
             TOKEN_URI, http_method="POST", body=urlencode(values),
             headers={"Authorization": request.headers.get("Authorization", "")},
         )
+        if validator.recovered is not None:
+            headers, body, status = {"Content-Type": "application/json"}, json.dumps(validator.recovered), 200
+        if validator.grant_failure == "revoked" and status == 400:
+            payload = json.loads(body)
+            if payload.get("error") == "invalid_grant":
+                body = json.dumps({**payload, "grant_status": "revoked"})
         if status == 200:
             grant = validator.receipt
             payload = json.loads(body)
+            payload["durable_grant"] = bool(grant.security_stamp)
             payload["operator"] = {
                 "organization_id": str(organization.public_id),
                 "client_id": str(grant.client.public_id),
@@ -320,3 +334,26 @@ def permissions(request, organization_id):
         return _protect(render(request, "operator_oauth/permissions.html", {
             "organization": organization, "applications": applications.values(),
         }), browser_form=True)
+
+
+@csrf_exempt
+@require_POST
+def revoke_token(request, organization_id):
+    """Confidential RFC 7009 revocation, with indistinguishable no-op responses."""
+    organization = _organization(request, organization_id)
+    if (request.content_type != "application/x-www-form-urlencoded" or request.GET or request.COOKIES
+            or request.headers.get("Origin") or len(request.body) > 4096):
+        return _protect(JsonResponse({"error": "invalid_request"}, status=400))
+    fields = {"token"} | ({"token_type_hint"} if "token_type_hint" in request.POST else set())
+    values = _exact_values(request.POST, fields)
+    if not values or not re.fullmatch(r"[a-zA-Z0-9_]{1,128}", values["token"]):
+        return _protect(JsonResponse({"error": "invalid_request"}, status=400))
+    if _rate_limited(request, organization):
+        return _protect(JsonResponse({"error": "temporarily_unavailable"}, status=429, headers={"Retry-After": "60"}))
+    with tenant_atomic(organization.pk):
+        validator = OperatorValidator(organization.pk)
+        credentials = SimpleNamespace(headers={"Authorization": request.headers.get("Authorization", "")})
+        if not validator.authenticate_client(credentials):
+            return _protect(JsonResponse({"error": "invalid_client"}, status=401))
+        revoke_family(validator, credentials.client, values["token"])
+    return _protect(HttpResponse(status=200))
