@@ -356,3 +356,7 @@ docker compose exec -T postgres pg_dump -U chatballs_bootstrap chatballs > backu
 ## License
 
 Chatballs is distributed under the [GNU Affero General Public License v3.0](LICENSE). You may use, modify and self-host it freely. If you modify it and offer it to others as a service, you must publish your changes under the same license.
+
+### Operator OAuth (fork RC2)
+
+See [durable grants and configuration](docs/fork/operator-oauth-durable-grants.md) and [release handoff](docs/fork/operator-oauth-rc2-handoff.md).

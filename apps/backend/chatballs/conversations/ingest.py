@@ -21,6 +21,7 @@ from chatballs.conversations import transports
 from chatballs.conversations.ai_turn import request_ai_turn
 from chatballs.conversations.contact_avatars import refresh_contact_avatar
 from chatballs.conversations.contact_profiles import apply_provider_profile
+from chatballs.conversations.contact_reference import normalize_owner_phone
 from chatballs.conversations.domain_events import (
     operation_key,
     record_fact,
@@ -186,6 +187,11 @@ def ingest_inbound(
             if identity.phone_verified_at is None:
                 identity.phone_verified_at = timezone.now()
                 identity.save(update_fields=["phone_verified_at"])
+            if integration.provider == IntegrationProvider.TELEGRAM:
+                owned_phone = normalize_owner_phone(inbound.phone) if inbound.sender_owns_shared_phone else ""
+                if identity.owner_shared_phone != owned_phone:
+                    identity.owner_shared_phone = owned_phone
+                    identity.save(update_fields=["owner_shared_phone"])
         # Адрес фото у провайдера храним как было, но показываем оператору не
         # его: страница под CSP `img-src 'self'` чужую картинку не покажет.
         if inbound.avatar_url and contact.avatar_url != inbound.avatar_url:

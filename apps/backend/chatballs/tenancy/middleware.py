@@ -4,11 +4,17 @@ import re
 import uuid
 from collections.abc import Callable
 
+from django.db import transaction
 from django.http import Http404, HttpRequest, HttpResponse
 from django.urls import Resolver404, resolve
 
 from chatballs.events.context import get_correlation_id
 from chatballs.identity.models import OrganizationMembership
+from chatballs.identity.operator_oauth.resource import (
+    audit_delegated_request,
+    offered_operator_token,
+    resolve_delegated_operator,
+)
 from chatballs.tenancy.context import TenantContext
 from chatballs.tenancy.database import tenant_atomic
 from chatballs.tenancy.lookup import organization_by_public_id
@@ -44,7 +50,8 @@ class TenantContextMiddleware:
         match = self.route_pattern.match(request.path_info)
         if match is None:
             return self.get_response(request)
-        if not request.user.is_authenticated or not request.user.is_active:
+        token = offered_operator_token(request)
+        if token is None and (not request.user.is_authenticated or not request.user.is_active):
             raise Http404
         try:
             public_id = uuid.UUID(match.group("public_id"))
@@ -57,25 +64,43 @@ class TenantContextMiddleware:
             raise Http404
 
         with tenant_atomic(organization.pk):
-            try:
-                membership = (
-                    OrganizationMembership.objects.select_related(
-                        "organization", "user"
+            if token is not None:
+                try:
+                    match_info = resolve(request.path_info)
+                except Resolver404:
+                    raise Http404 from None
+                membership = resolve_delegated_operator(request, organization, match_info.url_name, token)
+                if membership is None:
+                    raise Http404
+                request.user = membership.user
+            else:
+                try:
+                    membership = (
+                        OrganizationMembership.objects.select_related(
+                            "organization", "user"
+                        )
+                        .get(
+                            organization=organization,
+                            user=request.user,
+                            blocked_at__isnull=True,
+                        )
                     )
-                    .get(
-                        organization=organization,
-                        user=request.user,
-                        blocked_at__isnull=True,
-                    )
-                )
-            except OrganizationMembership.DoesNotExist as error:
-                raise Http404 from error
+                except OrganizationMembership.DoesNotExist as error:
+                    raise Http404 from error
             if membership.totp_required and not request.user.totp_enabled:
                 raise Http404
             request.tenant_context = TenantContext.for_membership(
                 membership,
                 correlation_id=get_correlation_id(),
             )
+            if token is not None:
+                if self._view_manages_own_transaction(request):
+                    raise Http404
+                response = self.get_response(request)
+                if not transaction.get_rollback():
+                    audit_delegated_request(request, organization, response)
+                response["Cache-Control"] = "private, no-store"
+                return response
             if not self._view_manages_own_transaction(request):
                 return self.get_response(request)
         return self.get_response(request)

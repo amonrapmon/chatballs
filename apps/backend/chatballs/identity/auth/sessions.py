@@ -14,6 +14,7 @@ from chatballs.identity.audit import record_audit_event
 from chatballs.identity.auth.common import _challenge_payload, _user_payload
 from chatballs.identity.auth.totp_utils import TOTP_SESSION_KEY, TOTP_STARTED_KEY
 from chatballs.identity.models import AuditResult
+from chatballs.identity.operator_oauth.policy import mark_native_login
 from chatballs.identity.sessions import remember_device
 
 
@@ -68,6 +69,7 @@ class LoginView(APIView):
             )
 
         login(request, user)
+        mark_native_login(request, totp=False)
         remember_device(request)
         record_audit_event(
             action="identity.login_succeeded",

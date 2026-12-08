@@ -29,6 +29,7 @@ from chatballs.conversations.services import (
 )
 from chatballs.conversations.view_base import ConversationViewBase
 from chatballs.i18n import t
+from chatballs.identity.operator_oauth.resource import OPERATOR_AUTHENTICATION
 from chatballs.identity.policy import can_administer_access
 
 # Окно инбокса и окно истории: размеры продуктовые, клиент может запросить
@@ -37,6 +38,7 @@ LIST_WINDOW_SIZE = 30
 
 
 class ConversationListView(ConversationViewBase):
+    authentication_classes = OPERATOR_AUTHENTICATION
     def get(self, request: Request) -> Response:
         from django.db.models import Q
 

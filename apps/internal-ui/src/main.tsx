@@ -13,6 +13,14 @@ const HelpCenterApp = lazy(() => import("./features/help-center/HelpCenterApp").
   (module) => ({ default: module.HelpCenterApp }),
 ));
 
+const OperatorConsentPage = lazy(() => import("./features/operator-oauth/ConsentPage").then(
+  (module) => ({ default: module.ConsentPage }),
+));
+
+const ProvisionConsentPage = lazy(() => import("./features/operator-oauth/ProvisionConsentPage").then(
+  (module) => ({ default: module.ProvisionConsentPage }),
+));
+
 function SurfaceApp() {
   const [surface, setSurface] = useState<Surface>(() => surfaceForHost(
     window.location.hostname,
@@ -32,6 +40,16 @@ function SurfaceApp() {
 
   if (surface === "loading") {
     return <main className="help-boot-loading"><Loader size={72} /></main>;
+  }
+  const consentOrganization = /^\/operator-oauth\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/consent\/$/
+    .exec(window.location.pathname)?.[1];
+  if (surface === "app" && consentOrganization) {
+    return <Suspense fallback={<Loader size={72} />}><OperatorConsentPage organization={consentOrganization} /></Suspense>;
+  }
+  const provisionRequest = /^\/operator-provision\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/consent\/$/
+    .exec(window.location.pathname)?.[1];
+  if (surface === "app" && provisionRequest) {
+    return <Suspense fallback={<Loader size={72} />}><ProvisionConsentPage id={provisionRequest} /></Suspense>;
   }
   return surface === "help"
     ? <Suspense fallback={<main className="help-boot-loading"><Loader size={72} /></main>}><HelpCenterApp /></Suspense>

@@ -41,7 +41,9 @@ class ContactAvatarView(ConversationViewBase):
             content_type=contact.avatar_content_type or "application/octet-stream",
             filename="avatar",
         )
-        response["Cache-Control"] = "private, max-age=86400"
+        delegated = getattr(request._request, "delegated_operator_grant", None) is not None
+        response["Cache-Control"] = "private, no-store" if delegated else "private, max-age=86400"
+        response["X-Content-Type-Options"] = "nosniff"
         return response
 
 

@@ -1,0 +1,10 @@
+{% load operator_oauth_text %}
+<!doctype html>
+<html lang="{{ request.LANGUAGE_CODE|default:'en' }}">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer"><title>{% operator_text 'identity.operator_oauth_title' %}</title></head>
+<body><main>
+<h1>{% operator_text 'identity.operator_oauth_title' %}</h1>
+<p><a href="{{ callback }}" rel="noreferrer" id="operator-oauth-return">{% operator_text 'identity.operator_oauth_return' %}</a></p>
+</main></body>
+</html>

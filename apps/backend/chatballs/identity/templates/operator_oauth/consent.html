@@ -1,0 +1,23 @@
+{% load operator_oauth_text %}
+<!doctype html>
+<html lang="{{ request.LANGUAGE_CODE|default:'en' }}">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="same-origin"><title>{% operator_text 'identity.operator_oauth_title' %}</title></head>
+<body><main>
+<h1>{% operator_text 'identity.operator_oauth_title' %}</h1>
+{% if login_required %}
+<p>{% operator_text 'identity.operator_oauth_login_required' %}</p>
+<p><a href="/">{% operator_text 'identity.operator_oauth_open_chatballs' %}</a></p>
+{% else %}
+<p><strong>{{ application.label }}</strong> · {{ organization.name }}</p>
+<p>{% operator_text 'identity.operator_oauth_grant_description' %}</p>
+<ul>{% for scope in scopes %}<li>{{ scope|operator_scope }}</li>{% endfor %}</ul>
+<p>{% operator_text 'identity.operator_oauth_callback' %} <code>{{ callback }}</code></p>
+<form method="post" action="{{ request.path }}">{% csrf_token %}
+<input type="hidden" name="consent" value="{{ consent }}">
+<button type="submit" name="decision" value="allow">{% operator_text 'identity.operator_oauth_allow' %}</button>
+<button type="submit" name="decision" value="deny">{% operator_text 'identity.operator_oauth_deny' %}</button>
+</form>
+{% endif %}
+</main></body>
+</html>

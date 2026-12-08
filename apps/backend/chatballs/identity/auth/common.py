@@ -21,6 +21,8 @@ def validation_response(error: ValidationError) -> Response:
 
 
 def _user_payload(user: HumanUser) -> dict[str, object]:
+    from chatballs.identity.operator_oauth.policy import enabled
+
     memberships = []
     routes = membership_routes_for_user(user.id)
     for route in routes:
@@ -67,6 +69,7 @@ def _user_payload(user: HumanUser) -> dict[str, object]:
         "totpEnabled": user.totp_enabled,
         "totpLastUsedAt": user.totp_last_used_at.isoformat() if user.totp_last_used_at else None,
         "deliveryMode": settings.CHATBALLS_DELIVERY_MODE,
+        "operatorOAuthEnabled": enabled(),
         "uiTheme": user.ui_theme,
         "uiAccent": user.ui_accent,
         # Личный выбор языка: пустая строка — «как в организации». Отдельно
